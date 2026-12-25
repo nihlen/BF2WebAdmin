@@ -55,15 +55,20 @@ const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/login',
   component: LoginPage,
+  // The page that asked for the login, or undefined. Only one of this app: never "//host", which is another site
+  validateSearch: ({ from }: Record<string, unknown>): { from?: string } => ({ from: typeof from === 'string' && /^\/(?![/\\])/.test(from) ? from : undefined }),
 })
 
+/** The login page, which goes back to the page with this address afterwards */
+export const toLogin = (href: string) => ({ to: '/login', search: { from: href === '/' ? undefined : href } }) as const
+
 /** Every page but the login needs one */
-const requireLogin = async ({ context }: { context: { queryClient: QueryClient } }) => {
+const requireLogin = async ({ context, location }: { context: { queryClient: QueryClient }; location: { href: string } }) => {
   try {
     // No retries: when the server is down, show the error page instead of waiting through them
     await context.queryClient.ensureQueryData({ ...meQuery, retry: false })
   } catch (error) {
-    if (isUnauthorized(error)) throw redirect({ to: '/login' })
+    if (isUnauthorized(error)) throw redirect(toLogin(location.href))
     throw error
   }
 }

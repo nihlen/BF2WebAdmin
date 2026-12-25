@@ -29,7 +29,7 @@ import { groupServers, useServerListUpdates, useServers } from '@/hooks/use-serv
 import { decodeServerId, encodeServerId } from '@/lib/server-id'
 import { serverTabs } from '@/lib/server-tabs'
 import { cn } from '@/lib/utils'
-import { aboutRoute, meQuery, replaysRoute, serverAddRoute, serverGroupRoute, serverRoute } from '@/router'
+import { aboutRoute, meQuery, replaysRoute, serverAddRoute, serverGroupRoute, serverRoute, toLogin } from '@/router'
 
 const hubRetryMs = 5000
 
@@ -70,7 +70,7 @@ function useHub() {
     const start = () =>
       startHub().catch((error: unknown) => {
         if (stopped) return
-        if ((error as { statusCode?: number }).statusCode === 401) void navigate({ to: '/login' })
+        if ((error as { statusCode?: number }).statusCode === 401) void navigate(toLogin(location.pathname + location.search))
         else timer = setTimeout(start, hubRetryMs)
       })
 

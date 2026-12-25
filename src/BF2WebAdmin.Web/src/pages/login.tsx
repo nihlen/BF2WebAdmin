@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
+import { useRouter, useSearch } from '@tanstack/react-router'
 import { CircleAlert, Eye, EyeOff } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { api, errorMessage, isUnauthorized } from '@/api/client'
@@ -19,7 +19,8 @@ const whereUsersAre = (
 )
 
 export function LoginPage() {
-  const navigate = useNavigate()
+  const router = useRouter()
+  const { from } = useSearch({ from: '/login' })
   const queryClient = useQueryClient()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -29,7 +30,7 @@ export function LoginPage() {
   const login = api.useMutation('post', '/api/auth/login', {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: meQuery.queryKey })
-      await navigate({ to: '/' })
+      router.history.push(from ?? '/')
     },
     // Most failures are a mistyped password: clear it and put the cursor there for the next try
     onError: () => {

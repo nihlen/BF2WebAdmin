@@ -8,7 +8,7 @@ import { errorMessage, isUnauthorized } from '@/api/client'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { loadStaticAssets } from '@/lib/static-assets'
-import { createAppRouter } from '@/router'
+import { createAppRouter, toLogin } from '@/router'
 import 'flag-icons/css/flag-icons.min.css'
 import './index.css'
 
@@ -16,7 +16,9 @@ import './index.css'
 const onError = (error: unknown) => {
   if (isUnauthorized(error)) {
     queryClient.clear()
-    void router.navigate({ to: '/login' })
+    // On the login page itself it was a wrong password
+    const { pathname, href } = router.latestLocation
+    if (pathname !== '/login') void router.navigate(toLogin(href))
   }
 }
 

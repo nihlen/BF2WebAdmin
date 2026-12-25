@@ -36,6 +36,8 @@ export interface ArenaMeta {
   heightStep: number
   outer: { cells: number; cell: number; heightStep: number }
   details: { top: number; side: [number, number] | null }[]
+  /** The depth in metres that is white in the waterDepth image */
+  waterDepth: number
   roads: { blend: number; fade: [number, number]; layers: number }
   lightmapPages: number
   templates: Template[]

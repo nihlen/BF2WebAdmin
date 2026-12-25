@@ -1,6 +1,7 @@
 import { type Camera, Color, DirectionalLight, FogExp2, Group, type Object3D, Raycaster, type Scene, Vector3, type WebGLRenderer } from 'three'
 import { viewerAssets } from '@/lib/static-assets'
 import { disposeTree, FOG_DENSITY, loadMapWorld } from '@/viewer/world'
+import { loadGrass } from './arena-grass'
 import { loadRoads, StaticObjects } from './arena-objects'
 import { ArenaPack, loadMeta } from './arena-pack'
 import { Heights, Terrain } from './arena-terrain'
@@ -77,14 +78,14 @@ async function buildArena(pack: ArenaPack, scene: Scene, renderer: WebGLRenderer
   const [terrain, objects, sea] = parts.map((p) => (p as PromiseFulfilledResult<unknown>).value) as [
     Terrain, StaticObjects, Awaited<ReturnType<typeof loadSkyAndWater>>,
   ]
-  const roads = await keep(loadRoads(pack, renderer, terrain.lightUniforms))
+  const [roads, grass] = await Promise.all([keep(loadRoads(pack, renderer, terrain.lightUniforms)), keep(loadGrass(pack, terrain))])
 
   const group = new Group()
   group.name = 'arena'
   // For what is lit by three.js's lights, the helicopters: the arena's own materials have the game's light in them
   const sun = new DirectionalLight('#ffe9cf', 3)
   sun.position.fromArray(meta.sun.direction).multiplyScalar(1000)
-  group.add(sun, sun.target, sea.sky, terrain.outer, terrain.mesh, roads.mesh, ...objects.meshes, sea.water)
+  group.add(sun, sun.target, sea.sky, terrain.outer, terrain.mesh, roads.mesh, grass.mesh, ...objects.meshes, sea.water)
   scene.add(group)
   const fog = new FogExp2(meta.fog.color, meta.fog.density)
   scene.fog = fog
@@ -105,6 +106,7 @@ async function buildArena(pack: ArenaPack, scene: Scene, renderer: WebGLRenderer
       sea.time.value += dt
       terrain.update(camera)
       objects.update(camera, dt)
+      grass.update(camera, dt, (x, z) => heights.ground(x, z))
     },
     setQuality(q) {
       const high = q === 'high'
@@ -112,6 +114,7 @@ async function buildArena(pack: ArenaPack, scene: Scene, renderer: WebGLRenderer
       terrain.uniforms.uFade.value = high ? 420 : 160
       objects.detail = high ? 1 : 0.5
       objects.setNormalMaps(high)
+      grass.enabled = high
     },
     dispose() {
       scene.remove(group)

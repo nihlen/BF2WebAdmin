@@ -140,6 +140,8 @@ void main() {
     sky = texture(tLight, vec3(vUvLight.xy, vUvLight.z * 2.0 + 1.0)).r;
   }
   sun *= getShadowMask();
+  // The lightmaps are black in corners the sky does not reach; a little light bounces there
+  sky = 0.22 + 0.78 * sky;
   vec3 light = max(dot(normal, uSunDirection), 0.0) * sun * uStaticSun + sky * (0.56 + 0.12 * normal.y) * uStaticSky;
   color.rgb *= 2.0 * light;
   vec3 halfway = normalize(uSunDirection + normalize(cameraPosition - vWorld));
@@ -160,7 +162,9 @@ varying vec3 vNormalW;
 flat varying float vLayer;
 flat varying float vSun;
 varying float vInside;
+varying vec3 vLocal;
 void main() {
+  vLocal = position;
   float id = getIndirectIndex(gl_DrawID);
   mat4 placed = getBatchingMatrix(id);
   vec4 worldPosition = placed * vec4(position, 1.0);
@@ -184,7 +188,10 @@ void main() {
 
 const LEAF_FRAGMENT = /* glsl */ `
 ${FRAGMENT_HEAD}
+#define USE_ALPHAHASH
+#include <alphahash_pars_fragment>
 uniform sampler2DArray tLeaf;
+varying vec3 vLocal;
 uniform vec3 uTreeSun;
 uniform vec3 uTreeAmbient;
 uniform vec3 uSunDirection;
@@ -196,12 +203,11 @@ varying float vInside;
 void main() {
   #include <logdepthbuf_fragment>
   vec4 color = texture(tLeaf, vec3(vUvA, vLayer));
-  // Coarser mip levels average the holes away: keep the leaves' share of the card
+  // Coarser mip levels average leaves and holes: there a pixel is leaf as often as its alpha says, in a pattern that
+  // stays on the card
   vec2 texel = vUvA * vec2(textureSize(tLeaf, 0).xy);
   float level = max(0.0, 0.5 * log2(max(dot(dFdx(texel), dFdx(texel)), dot(dFdy(texel), dFdy(texel)))));
-  float alpha = color.a * (1.0 + level * 0.25);
-  alpha = (alpha - 0.45) / max(fwidth(alpha), 0.0001) + 0.5;
-  if (alpha < 0.5) discard;
+  if (color.a * 1.15 < mix(0.45, getAlphaHashThreshold(vLocal), clamp(level * 0.8 - 0.2, 0.0, 1.0))) discard;
   // RaShaderLeaf.fx: the light wraps around, and shines through
   float lit = clamp((dot(normalize(vNormalW), uSunDirection) + 0.6) / 1.4, 0.0, 1.0);
   vec3 light = uTreeSun * lit * vSun * getShadowMask() * 1.5 + uTreeAmbient * 0.75;
@@ -373,7 +379,7 @@ export class StaticObjects {
     for (const p of this.placed) {
       const { radius, plant } = p.template
       const distance = Math.max(0, this.eye.distanceTo(p.position) - radius) / this.detail
-      const reach = plant ? 45 + radius * 14 : 60 + radius * 9
+      const reach = plant ? 120 + radius * 30 : 60 + radius * 9
       const far = p.far ? distance > reach * 0.92 : distance > reach * 1.08
       // Smaller than a couple of pixels
       const visible = distance < radius * (p.visible ? 330 : 310)
@@ -414,9 +420,7 @@ async function objectGeometry(pack: ArenaPack, group: Group) {
   geometry.setAttribute('normal', octahedralNormals(columns[3], columns[4]))
   if (group === 'leaf') {
     geometry.setAttribute('uvA', interleave([5, 6], UV_STEP))
-    // The far leaves are in the last layer
-    const last = pack.meta.layers.leaf - 1
-    geometry.setAttribute('layers', new BufferAttribute(Float32Array.from(columns[7], (l) => (l < 0 ? last : l)), 1))
+    geometry.setAttribute('layers', new BufferAttribute(Float32Array.from(columns[7]), 1))
   } else {
     geometry.setAttribute('uvA', interleave([5, 6, 7, 8], UV_STEP))
     geometry.setAttribute('uvB', interleave([9, 10, 11, 12], UV_STEP))

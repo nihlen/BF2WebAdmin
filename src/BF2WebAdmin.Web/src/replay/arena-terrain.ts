@@ -96,15 +96,11 @@ vec3 groundLight(vec2 uv, float shadow) {
 }
 `
 
-const TERRAIN_VERTEX = /* glsl */ `
-${VERTEX_HEAD}
-attribute vec4 node; // west, north, metres between vertices, the distance where it is all the next level's shape
+/** The heightmap in a vertex shader */
+export const HEIGHT_AT = /* glsl */ `
 uniform sampler2D tHeights;
-uniform vec3 uEye;
 uniform float uHalf;
 uniform float uStep;
-varying vec3 vWorld;
-varying vec3 vGroundNormal;
 
 float heightAt(vec2 xz) {
   vec2 p = clamp((xz + uHalf) / uStep, vec2(0.0), vec2(textureSize(tHeights, 0) - 1));
@@ -114,7 +110,16 @@ float heightAt(vec2 xz) {
     mix(texelFetch(tHeights, i, 0).r, texelFetch(tHeights, i + ivec2(1, 0), 0).r, f.x),
     mix(texelFetch(tHeights, i + ivec2(0, 1), 0).r, texelFetch(tHeights, i + ivec2(1, 1), 0).r, f.x), f.y);
 }
+`
 
+const TERRAIN_VERTEX = /* glsl */ `
+${VERTEX_HEAD}
+attribute vec4 node; // west, north, metres between vertices, the distance where it is all the next level's shape
+uniform vec3 uEye;
+varying vec3 vWorld;
+varying vec3 vGroundNormal;
+
+${HEIGHT_AT}
 void main() {
   vec2 xz = node.xy + position.xz * node.z;
   float far = distance(uEye, vec3(xz.x, heightAt(xz), xz.y));
@@ -162,6 +167,7 @@ uniform vec4 uTopA; // tiling of the detail layers seen from above, repeats per 
 uniform vec2 uTopB;
 uniform vec2 uSide; // and of the rock's on the side planes
 uniform float uFade;
+uniform float uSea;
 varying vec3 vWorld;
 varying vec3 vGroundNormal;
 
@@ -192,6 +198,12 @@ void main() {
       vec3 rock = blend.y * layerColor(0.0, p * uTopA.x, dx.xz * uTopA.x, dy.xz * uTopA.x);
       if (blend.x > 0.01) rock += blend.x * layerColor(0.0, vWorld.zy * uSide, dx.zy * uSide, dy.zy * uSide);
       if (blend.z > 0.01) rock += blend.z * layerColor(0.0, vWorld.xy * uSide, dx.xy * uSide, dy.xy * uSide);
+      // Close up the game's rock is a blur: its own pattern again, finer
+      float near = 1.0 - smoothstep(25.0, 90.0, distance(cameraPosition, vWorld));
+      if (near > 0.0) {
+        vec2 fine = blend.x > max(blend.y, blend.z) ? vWorld.zy : blend.z > blend.y ? vWorld.xy : p;
+        rock *= mix(1.0, 0.35 + 1.5 * layerColor(0.0, fine * 0.43, vec2(0.0), vec2(0.0)).g, near);
+      }
       detail += w0.x * rock;
     }
     if (w0.y > 0.01) detail += w0.y * layerColor(1.0, p * uTopA.y, dx.xz * uTopA.y, dy.xz * uTopA.y);
@@ -201,6 +213,8 @@ void main() {
     if (w1.z > 0.01) detail += w1.z * layerColor(5.0, p * uTopB.y, dx.xz * uTopB.y, dy.xz * uTopB.y);
   }
   vec3 color = texture2D(tColor, uv).rgb * low * mix(2.0 * detail, vec3(1.0), fade) * groundLight(uv, getShadowMask());
+  // Wet sand along the waterline
+  color *= mix(vec3(1.0), vec3(0.6, 0.62, 0.66), smoothstep(0.7, 0.05, vWorld.y - uSea));
   gl_FragColor = vec4(gameToLinear(color), 1.0);
   ${FRAGMENT_TAIL}
 }
@@ -231,7 +245,8 @@ void main() {
   vec3 normal = normalize(vGroundNormal);
   float rock = smoothstep(0.93, 0.8, normal.y);
   // The outer land's colour maps are drawn with their light in them
-  vec3 color = texture2D(tOuter, (vWorld.xz + 3.0 * uHalf) / (6.0 * uHalf)).rgb * lowDetail(vWorld, planeBlend(normal), 1.0 - rock, rock);
+  vec3 color = texture2D(tOuter, (vWorld.xz + 3.0 * uHalf) / (6.0 * uHalf)).rgb 
+    * mix(lowDetail(vWorld, planeBlend(normal), 1.0 - rock, rock), 1.0, smoothstep(700.0, 2600.0, distance(cameraPosition, vWorld)));
   gl_FragColor = vec4(gameToLinear(color), 1.0);
   ${FRAGMENT_TAIL}
 }
@@ -322,6 +337,7 @@ export class Terrain {
       uTopB: uniform([top[4], top[5]]),
       uSide: uniform(side ?? [1 / 16, 1 / 16]),
       uFade: uniform(420),
+      uSea: uniform(heights.sea),
     }
     return new Terrain(heights, uniforms, lightUniforms, [color, weights0, weights1, outer, ground, heightTexture], outer)
   }

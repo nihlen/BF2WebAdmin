@@ -33,6 +33,10 @@ SUN_GLOW = ((0.7, 2.2), (0.25, 9.0))
 COLOR_LAYERS = ("Base", "Detail", "Dirt", "Crack")
 
 
+# The depth in metres that is white in the waterDepth image
+WATER_DEPTH = 5
+
+
 def bf2_to_world(d):
     return [round(d[0], 5), round(d[1], 5), round(-d[2], 5)]
 
@@ -125,11 +129,18 @@ class Builder:
         self.sun_map = light[..., 1].astype(np.float32) / 255
         self.image("textures.bin", "sun", light[..., 1], quality=80)
         self.image("textures.bin", "sky", np.asarray(Image.fromarray(light[..., 2]).resize((1024, 1024), Image.BOX)), quality=85)
-        self.image("textures.bin", "waterDepth", np.asarray(Image.fromarray(light[..., 0]).resize((1024, 1024), Image.BOX)), quality=85)
+        # The sea's depth, to 5 m: the lightmap's own water channel ends in steps at the shore
+        at = (np.arange(2048) + 0.5) / 2048 * (n - 1)
+        i, f = at.astype(int), at % 1
+        rows = self.heights[i] * (1 - f[:, None]) + self.heights[i + 1] * f[:, None]
+        depth = np.clip((self.sea - rows[:, i] * (1 - f) - rows[:, i + 1] * f) / WATER_DEPTH, 0, 1)
+        self.image("textures.bin", "waterDepth", np.round(depth * 255).astype(np.uint8), quality=90)
+        self.meta["waterDepth"] = WATER_DEPTH
 
-        # The six detail layers' weights: three per file, blue first. They are nearly on or off: 2 bits are enough
+        # The six detail layers' weights: three per file, blue first. They are nearly on or off: 2 bits are enough.
+        # Open sea has no files: dirt
         details = bf2files.read_terrain_details(f"{self.level}/client/terraindata.raw")
-        weights = np.concatenate([self.stitch("Detailmaps", 256, "_1")[..., 2::-1], self.stitch("Detailmaps", 256, "_2")[..., 2::-1]], -1)
+        weights = np.concatenate([self.stitch("Detailmaps", 256, "_1", (255, 0, 0, 255))[..., 2::-1], self.stitch("Detailmaps", 256, "_2")[..., 2::-1]], -1)
         weights = ((weights.astype(int) * 3 + 127) // 255 * 85).astype(np.uint8)
         for i in range(2):
             self.image("textures.bin", f"weights{i}", weights[..., 3 * i:3 * i + 3], lossless=True)
@@ -142,28 +153,19 @@ class Builder:
         self.image("textures.bin", "groundLow", np.concatenate([low[..., i] for i in range(3)], 1), quality=82)
 
         tiles = [np.asarray(Image.open(f"{self.level}/client/Colormaps/tx_s{i}.dds").convert("RGB")) for i in range(8)]
-        order = self.outer_order(tiles, color)
+        # Clockwise from the north-west, each side's turned its own way (matched to the slopes of the heightmaps)
+        cells = [(0, 0), (1, 0), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (0, 1)]
+        turns = {1: 2, 2: 2, 3: 3, 4: 3, 5: 0, 6: 0, 7: 1, 0: 1}
         sheet = np.zeros((1536, 1536, 3), np.uint8)
         sheet[512:1024, 512:1024] = np.asarray(Image.fromarray(color).resize((512, 512), Image.BOX))
-        for (col, row), i in order.items():
-            sheet[row * 512:(row + 1) * 512, col * 512:(col + 1) * 512] = tiles[i]
-        self.outer_sheet = sheet
+        for i, (col, row) in enumerate(cells):
+            sheet[row * 512:(row + 1) * 512, col * 512:(col + 1) * 512] = np.rot90(tiles[i], turns[i])[:, ::-1]
         self.image("textures.bin", "outer", sheet, quality=75)
 
         cover = np.fromfile(f"{self.level}/client/Undergrowth.raw", np.uint8).reshape(1025, 1025)[::-1]
         self.image("textures.bin", "cover", np.where(cover == 2, 128, np.where(cover == 5, 255, 0)).astype(np.uint8), lossless=True)
         grass = np.asarray(Image.open(f"{self.level}/client/UndergrowthAtlas0.dds").convert("RGBA"))
         self.image("textures.bin", "grass", grass[:, : grass.shape[1] * 3 // 4], quality=80)
-
-    def outer_order(self, tiles, color):
-        """Row by row from the north-west (checked: the edges of the four side tiles continue the colormap)"""
-        cells = [(c, r) for r in range(3) for c in range(3) if (c, r) != (1, 1)]
-        small = np.asarray(Image.fromarray(color).resize((512, 512), Image.BOX)).astype(float)
-        edge = {(1, 0): (small[0], lambda t: t[-1]), (0, 1): (small[:, 0], lambda t: t[:, -1]), (2, 1): (small[:, -1], lambda t: t[:, 0]), (1, 2): (small[-1], lambda t: t[0])}
-        for cell, (want, get) in edge.items():
-            errors = [np.abs(get(t.astype(float)) - want).mean() for t in tiles]
-            print(f"outer tile {cell}: assumed s{cells.index(cell)}, edge errors {[round(e) for e in errors]}")
-        return {cell: i for i, cell in enumerate(cells)}
 
     # -- roads
 
@@ -231,6 +233,8 @@ class Builder:
         table = np.array([np.concatenate([i[:13], *(places.get(int(k), (0, 0, 0, 0, -1)) for k in i[13:15]), i[15:]]) for i in instances])
         self.pack.floats("objects.bin", "instances", table)
         self.meta["templates"] = templates
+        for v in self.geometries["leaf"]["vertices"]:
+            v[:, 7] = np.where(v[:, 7] < 0, len(self.layers["Leaf"]) - 1 - v[:, 7], v[:, 7])
         for name, g in self.geometries.items():
             self.pack.ints("objects.bin", f"{name}Vertices", np.concatenate(g["vertices"]))
             self.pack.ints("objects.bin", f"{name}Indices", np.concatenate(g["indices"]))
@@ -285,10 +289,13 @@ class Builder:
             if leaf:
                 uv = mesh["uvs"][0]
                 path = maps["Base"][0]
+                # Some of the far leaves' textures are the near ones' again, in the same places
+                path = path.replace("_mix_de_le.dds", "_mix_de.dds")
                 if path.endswith("_le.dds") or path.endswith("_lod.dds"):
+                    # Four in a layer, after the near leaves' layers (numbered from -1 down until those are counted)
                     cell = self.layers["LeafLod"].setdefault(path, len(self.layers["LeafLod"]))
-                    uv = (np.clip(uv, 0.01, 0.99) + [cell % 4, cell // 4]) / 4
-                    layer = -1
+                    uv = (np.clip(uv, 0.005, 0.995) + [cell % 2, cell % 4 // 2]) / 2
+                    layer = -1 - cell // 4
                 else:
                     layer = self.layers["Leaf"].setdefault(path, len(self.layers["Leaf"]))
                 columns += [np.round(uv / UV_STEP), np.full((n, 1), layer)]
@@ -356,6 +363,9 @@ class Builder:
                 atlases[path] = np.asarray(Image.open(path).convert("RGB"))
             a = atlases[path]
             H, W = a.shape[:2]
+            if a[..., 2].max() == 0:
+                # Some were made without the sky's light: their shaded sides would be black
+                a = np.dstack([a[..., 0], a[..., 1], np.full((H, W), 150, np.uint8)])
             crop = a[round(v * H):round((v + h) * H), round(u * W):round((u + w) * W)]
             size = (max(crop.shape[1] // 2, 4), max(crop.shape[0] // 2, 4))
             items.append((key, np.asarray(Image.fromarray(crop).resize(size, Image.BOX))))
@@ -413,13 +423,15 @@ class Builder:
             self.image("textures.bin", f"crack{i}", shrink(self.object_image(path), (256, 2048)), quality=75)
         for path, i in self.layers["Leaf"].items():
             self.image("textures.bin", f"leaf{i}", shrink(self.object_image(path), (LEAF_SIZE, LEAF_SIZE)), quality=78)
-        sheet = np.zeros((LEAF_SIZE, LEAF_SIZE, 4), np.uint8)
+        half = LEAF_SIZE // 2
+        sheets = [np.zeros((LEAF_SIZE, LEAF_SIZE, 4), np.uint8) for _ in range(0, len(self.layers["LeafLod"]), 4)]
         for path, i in self.layers["LeafLod"].items():
-            a = np.asarray(Image.fromarray(self.object_image(path)).resize((LEAF_SIZE // 4,) * 2, Image.LANCZOS))
-            sheet[i // 4 * 256:i // 4 * 256 + 256, i % 4 * 256:i % 4 * 256 + 256] = a
-        self.image("textures.bin", f"leaf{len(self.layers['Leaf'])}", sheet, quality=80)
+            x, y = i % 2 * half, i % 4 // 2 * half
+            sheets[i // 4][y:y + half, x:x + half] = np.asarray(Image.fromarray(self.object_image(path)).resize((half, half), Image.LANCZOS))
+        for i, sheet in enumerate(sheets):
+            self.image("textures.bin", f"leaf{len(self.layers['Leaf']) + i}", sheet, quality=78)
         self.meta["layers"] = {k.lower(): len(v) for k, v in self.layers.items() if k != "LeafLod"}
-        self.meta["layers"]["leaf"] += 1
+        self.meta["layers"]["leaf"] += len(sheets)
         self.meta["sizes"] = {"base": BASE_SIZE, "detail": DETAIL_SIZE, "dirt": DIRT_SIZE, "crack": (256, 2048), "leaf": (LEAF_SIZE,) * 2}
         print({k: [os.path.basename(p) for p in v] for k, v in self.layers.items()}, "cutouts", len(cutouts))
 
@@ -458,11 +470,11 @@ class Builder:
             "staticSky": "lightmanager.staticskycolor", "treeSun": "lightmanager.treesuncolor", "treeAmbient": "lightmanager.treeambientcolor",
         }.items()}
         # The game ends its view at 610 m; the replay's cameras look across the map, so the haze is much thinner
-        self.meta["fog"] = {"color": srgb_hex(horizon), "density": 0.00032}
+        self.meta["fog"] = {"color": srgb_hex(horizon), "density": 0.00055}
         water = bf2files.con_values(f"{self.level}/server/Water.con")
         color, specular = ([float(v) for v in water[k].split("/")] for k in ("renderer.watercolor", "renderer.waterspecularcolor"))
         self.meta["water"] = {"color": color[:3], "specular": specular}
-        self.image("textures.bin", "waves", wave_normals(256), quality=90)
+        self.image("textures.bin", "waves", wave_normals(256), lossless=True)
 
     def play_area(self):
         """Around the helicopters' spawns in the 2v2 game mode"""
@@ -529,7 +541,7 @@ def wave_normals(size, seed=4):
     fx, fy = np.meshgrid(f, f)
     k = np.hypot(fx, fy)
     wind = np.abs(np.cos(np.arctan2(fy, fx) - 0.7)) ** 1.5 + 0.15
-    amplitude = np.where((k > 1.5) & (k < 60), np.maximum(k, 1) ** -2.1 * wind, 0)
+    amplitude = np.where((k > 1.5) & (k < 80), np.maximum(k, 1) ** -1.9 * wind, 0)
     spectrum = amplitude * np.exp(2j * np.pi * rng.random((size, size)))
     h = np.fft.ifft2(spectrum).real
     dx, dy = np.roll(h, -1, 1) - np.roll(h, 1, 1), np.roll(h, -1, 0) - np.roll(h, 1, 0)

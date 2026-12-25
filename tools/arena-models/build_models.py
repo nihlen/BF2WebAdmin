@@ -10,6 +10,7 @@ Every helicopter is a node <vehicle> with the children
     main_rotor, tail_rotor  at their hubs: blades and hub to spin around Y and X, with a child *_blur (the game's disc)
     interior                the cockpit the game draws for its own crew (geometry 0)
     wreck                   the game's burnt-out hull (geometry 2)
+    crew0, crew1            the pilot and the gunner in their seats
     hull                    a small welded shell for the outline and the silhouette
 and `missile` and `rocket` on their own. A mesh's material name says which texture it takes. Everything faces -Z
 with +Y up, origin as in the game: the same frame as helis.glb and heli-hitboxes.json.
@@ -28,6 +29,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "builder-assets"))
 sys.path.insert(0, HERE)
 from bf2mesh import read_bundledmesh  # noqa: E402
 from contree import Tree, rotation_matrix  # noqa: E402
+from crew import Crew  # noqa: E402
 
 VEHICLES = ["ahe_ah1z", "ahe_z10", "ahe_havoc"]
 
@@ -284,6 +286,13 @@ def main():
             blur = make_object(f"{short}_{axis}_blur", whole(rmesh.geometry(1, 0), short), hub)
             info.setdefault(vehicle, {})[axis] = [round(v, 3) for v in c["pos"]]
             assert blur
+        crew = Crew(client, vehicle)
+        gunner = f"{vehicle}_cogunner"
+        gunner_at = np.array(next(c["pos"] for c in children if c["name"] == gunner))
+        for seat, at in enumerate((np.array(tree.seats[vehicle]), gunner_at + tree.seats[gunner])):
+            pieces, head = crew.seated(tree.poses[vehicle if seat == 0 else gunner])
+            make_object(f"{short}_crew{seat}", [(f"{short}_crew", p + at, n, uv, t[:, ::-1]) for p, n, uv, t in pieces], root)
+            print(f"ARENA {vehicle}: seat {seat} at {at.round(2)}, head at {(at + head).round(2)}")
         effects = tree.effects.get(vehicle, [])
         info[vehicle].update(
             smoke=next(([round(v, 3) for v in e["pos"]] for e in effects if "smoke" in e["name"] and e["at"] > 0), [0, 0.8, -2.5]),

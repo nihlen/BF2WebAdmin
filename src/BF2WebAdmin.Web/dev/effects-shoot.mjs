@@ -47,6 +47,9 @@ if (set === 'models') {
     await shot(`${h}-wreck`, ([h]) => { arena.model(h, { health: 0 }); arena.look([-9, 43, -9], [0, 40, 1.5], 50); arena.render() }, [h])
     await shot(`${h}-cockpit0`, ([h]) => { arena.model(h, { seat: 0 }); const s = { ahe_ah1z: [0, 0.827, -2.22], ahe_z10: [0, 1.1, -1.6], ahe_havoc: [0, 0.85, -1.8] }[h]; arena.look([s[0], 40 + s[1], s[2]], [0, 40.4, -10], 65); arena.render() }, [h])
   }
+  for (const h of ['ahe_ah1z', 'ahe_z10', 'ahe_havoc'])
+    for (const [side, x] of [['left', -1], ['right', 1]])
+      await shot(`${h}-crew-${side}`, ([h, x]) => { arena.effects.group.visible = false; arena.model(h, { dt: 0 }); arena.look([x * 3.6, 41.6, -5.6], [0, 40.5, -2.4], 40); arena.render() }, [h, x])
   await shot('highlight', () => { arena.model('ahe_ah1z', { highlight: '#ff9d3c', at: [0, arena.heightAt(0, 0) + 1, 0] }); arena.look([90, arena.heightAt(90, 60) + 3, 60], [0, arena.heightAt(0, 0) + 3, 0], 14); arena.render() })
   await shot('highlight-air', () => { arena.model('ahe_z10', { highlight: '#4aa8ff' }); arena.look([-9, 43, -11], [0, 40, 0], 50); arena.render() })
   await shot('missile', () => { arena.model('ahe_z10', {}).group.visible = false; const m = arena.models.missile(); const r = arena.models.rocket(); m.position.set(0, 40, 0); r.position.set(0, 39.6, 0); arena.scene.add(m, r); arena.look([-1.6, 40.5, -1.2], [0, 39.85, 0], 45); arena.render(); arena.scene.remove(m, r) })
@@ -86,6 +89,8 @@ if (set === 'effects') {
   await beside('wash-water', 760.5, 'v3', [16, 8, 16])
 }
 if (set === 'perf') {
+  if (process.env.COMPILE)
+    console.log('compile', await page.evaluate(async () => { const a = performance.now(); arena.pose(1180); await arena.renderer.compileAsync(arena.scene, arena.camera); return Math.round(performance.now() - a) }), 'ms')
   // Every effect at the busiest moments, drawn as fast as it goes; the GPU is waited for with readPixels
   const r = await page.evaluate(async () => {
     const gl = arena.renderer.getContext()

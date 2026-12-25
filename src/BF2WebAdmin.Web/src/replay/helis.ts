@@ -52,6 +52,8 @@ export interface HeliModel {
    * of the outside; cockpit false hides that too (a nose or TV camera)
    */
   setFirstPerson(seat: number | null, cockpit?: boolean): void
+  /** Who sits in the helicopter; both seats are taken until this is called */
+  setCrew(pilot: boolean, gunner: boolean): void
   /** dt in seconds of replay time; may be negative */
   update(dt: number): void
   dispose(): void
@@ -112,6 +114,7 @@ class FallbackHeli implements HeliModel {
   setFirstPerson(seat: number | null) {
     this.group.visible = seat === null
   }
+  setCrew() {}
   update(dt: number) {
     if (this.rotor) this.time += dt * 1000
     this.model.animate(this.time, this.rotor)
@@ -279,6 +282,7 @@ class ArenaHeli implements HeliModel {
   private wrecked = false
   private seat: number | null = null
   private cockpit = true
+  private readonly crew = [true, true]
   private mainAngle = Math.random() * 6
   private tailAngle = 0
   private lastUpdate = 0
@@ -349,7 +353,7 @@ class ArenaHeli implements HeliModel {
     } else {
       const standard = new MeshStandardMaterial({ roughness: 0.75, metalness: 0, envMap: env, envMapIntensity: 1 })
       if (name === 'weapons') standard.map = textures.get('weapons_c.webp')
-      else if (name.endsWith('_cockpit')) standard.map = textures.get(`${name}.webp`)
+      else if (name.endsWith('_cockpit') || name.endsWith('_crew')) standard.map = textures.get(`${name}.webp`)
       else {
         const base = name.replace('_body', '')
         standard.map = textures.get(`${base}_c.webp`)
@@ -375,6 +379,7 @@ class ArenaHeli implements HeliModel {
     for (const name of ['body', 'glass', 'turret', 'sensors']) set(name, outside && !this.wrecked)
     set('interior', !outside && this.cockpit)
     set('wreck', outside && this.wrecked)
+    this.crew.forEach((there, seat) => set(`crew${seat}`, there && !this.wrecked && (outside || (this.cockpit && seat !== this.seat))))
     const rotors = !this.wrecked && (outside || this.cockpit)
     set('main_rotor', rotors)
     set('tail_rotor', rotors && outside)
@@ -448,6 +453,13 @@ class ArenaHeli implements HeliModel {
     if (seat === this.seat && cockpit === this.cockpit) return
     this.seat = seat
     this.cockpit = cockpit
+    this.show()
+  }
+
+  setCrew(pilot: boolean, gunner: boolean) {
+    if (pilot === this.crew[0] && gunner === this.crew[1]) return
+    this.crew[0] = pilot
+    this.crew[1] = gunner
     this.show()
   }
 
@@ -568,7 +580,7 @@ function environment(renderer: WebGLRenderer) {
 }
 
 /** Loaded before the viewer starts; the Havoc's textures only when a replay has one (they fill in when loaded) */
-const FIRST = ['ah1z', 'z10'].flatMap((h) => ['c', 'n', 'r', 'cockpit', 'blur'].map((t) => `${h}_${t}.webp`)).concat('z10_tail_blur.webp', 'weapons_c.webp', 'effects.webp')
+const FIRST = ['ah1z', 'z10'].flatMap((h) => ['c', 'n', 'r', 'cockpit', 'crew', 'blur'].map((t) => `${h}_${t}.webp`)).concat('z10_tail_blur.webp', 'weapons_c.webp', 'effects.webp')
 
 /**
  * Loads the arena models, or the live viewer's when they are missing. onProgress counts bytes. Rejects only when the

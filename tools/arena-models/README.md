@@ -21,8 +21,13 @@ python tools\arena-models\build_textures.py --objects $objects --out $out
 | `helis.glb` | The meshes, Draco compressed, without textures. The nodes are described in `build_models.py` |
 | `helis.json` | Per helicopter: the hubs, the seats, where the damage smoke comes from and at which health (percent) |
 | `<heli>_c`, `_n`, `_r`, `_cockpit`, `_blur` `.webp` | Colour, normal, roughness and metalness (from the game's gloss, the colour map's alpha), the first-person cockpit, the spinning rotor |
+| `<heli>_crew.webp` | The pilot and gunner: uniform, pilot kit and head in one texture |
 | `weapons_c.webp` | The missile's and rocket's colour map |
 | `effects.webp`, `effects.json` | One atlas with every effect sprite and where each is |
+
+The crews (`crew.py`) are the game's soldiers with the pilot kit, posed by the frame of the seat's animation and baked, so
+nothing is skinned in the browser. `python tools\arena-models\crew.py <folder with Objects_client>` checks the readers: the
+skeleton at rest must undo the meshes' own bone matrices ("off by" near 0).
 
 ## Checking
 
@@ -34,5 +39,5 @@ origin and scale.
 ```powershell
 cd src\BF2WebAdmin.Web
 $env:UI_FIXTURES = 1; $env:PORT = 5317; npx vite --strictPort
-node dev\effects-shoot.mjs ..\..\artifacts\arena-models models   # or: effects, perf
+node dev\effects-shoot.mjs ..\..\artifacts\arena-models models   # or: effects, scrub, perf (COMPILE=1: shaders compiled first)
 ```

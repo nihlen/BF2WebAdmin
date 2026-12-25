@@ -20,7 +20,7 @@ def vec(text):
 
 class Tree:
     def __init__(self, folder):
-        self.templates, self.effects, self.hp, self.seats = {}, {}, {}, {}
+        self.templates, self.effects, self.hp, self.seats, self.poses = {}, {}, {}, {}, {}
         files = [os.path.join(r, n) for r, _, names in os.walk(folder) for n in names if n.endswith((".con", ".tweak"))]
         for path in sorted(files, key=lambda f: (f.endswith(".tweak"), f)):
             self._read(path)
@@ -48,6 +48,8 @@ class Tree:
                 child["rot"] = vec(parts[1])
             elif cmd == "seatinformation" and len(parts) >= 3:
                 self.seats[parts[1].lower()] = [round(v, 3) for v in vec(parts[2])]
+            elif cmd == "seatanimationsystem":
+                self.poses[current] = parts[1].split("/")[-1]
             elif cmd == "armor.maxhitpoints":
                 self.hp[current] = float(parts[1])
             elif cmd == "armor.addarmoreffect" and len(parts) >= 4:

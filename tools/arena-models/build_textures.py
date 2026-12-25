@@ -11,6 +11,8 @@ import os
 import numpy as np
 from PIL import Image
 
+from crew import ATLAS, ATLAS_SIZE, Crew
+
 # (vehicle, size of the colour map, of the normal map, of the roughness map)
 VEHICLES = [
     ("ah1z", (2048, 512), (2048, 512), (2048, 512)),
@@ -99,6 +101,13 @@ def main():
         orm = np.stack([np.ones_like(gloss), roughness, metal], 2)
         save(Image.fromarray((orm * 255).astype(np.uint8)), f"{v}_r.webp", quality=82)
         save(Image.open(air[f"ahe_{v}_cockpit_c.png"]).convert("RGB").resize((1024, 1024), Image.LANCZOS), f"{v}_cockpit.webp", quality=84)
+    people = {**index_pngs(os.path.join(client, "soldiers")), **index_pngs(os.path.join(client, "Kits"))}
+    for v, *_ in VEHICLES:
+        sheet = Image.new("RGB", ATLAS_SIZE)
+        for part, texture in Crew(client, f"ahe_{v}").textures.items():
+            left, top, width, height = (round(f * s) for f, s in zip(ATLAS[part], ATLAS_SIZE * 2))
+            sheet.paste(Image.open(people[f"{texture}.png"]).convert("RGB").resize((width, height), Image.LANCZOS), (left, top))
+        save(sheet, f"{v}_crew.webp", quality=76)
     for v, main_blur, tail_blur in (("ah1z", "ahe_ah1z_rotor_c", None), ("z10", "ahe_z10_rotor_c", "ahe_z10_tailrotor_c"),
                                     ("havoc", "ahe_havoc_mainrotor_blurred_c", "ahe_havoc_tailrotor_blurred_c")):
         save(bleed(Image.open(air[f"{main_blur}.png"]).convert("RGBA").resize((256, 256), Image.LANCZOS)), f"{v}_blur.webp", quality=80)

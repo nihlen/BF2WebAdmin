@@ -16,6 +16,7 @@ import {
 } from '@/viewer/cameras'
 import { forwardOf } from '@/viewer/coords'
 import type { Launch } from './match'
+import type { ProjectileTrack } from './types'
 import { type PlayerSample, type Pose, makePose, type ReplayWorld } from './world'
 
 // Every camera of the player. A rig works out one frame's pose from the replay at a tick; CameraDirector (scene.ts) blends
@@ -32,13 +33,15 @@ export type Frame = {
   tv: boolean
   /** The vehicle the camera sits in (its model has to open up) and the seat */
   inside: { root: number; seat: number; cockpit: boolean } | null
+  /** The missile the camera rides on: its body is not drawn */
+  riding: ProjectileTrack | null
   /** What the player's own view shows, for the HUD */
   label: string
   /** A view that is cut to, not blended */
   cut: boolean
 }
 
-export const makeFrame = (): Frame => ({ position: new Vector3(), quaternion: new Quaternion(), fov: 50, tv: false, inside: null, label: '', cut: false })
+export const makeFrame = (): Frame => ({ position: new Vector3(), quaternion: new Quaternion(), fov: 50, tv: false, inside: null, riding: null, label: '', cut: false })
 
 export type RigContext = {
   world: ReplayWorld
@@ -323,6 +326,7 @@ export class Rigs {
     out.quaternion.copy(this.pose.quaternion)
     out.fov = this.fovDegrees(this.pose.fov, c)
     out.tv = out.cut = true
+    out.riding = launch.track
     out.label = 'Missile TV'
     return true
   }
@@ -493,13 +497,13 @@ export class Rigs {
 
     // Their TV missile's camera: the camera object rides on it. Bot gunners stay in the launcher's camera on the server
     // while the missile flies, although a client switches to it: then the missile's camera is worked out from its flight
-    let missile: { pose: Pose; inferred: boolean } | null = null
+    let missile: { pose: Pose; inferred: boolean; track: ProjectileTrack } | null = null
     if (camera.position.distanceTo(a.position) > 6 || inLauncher) {
       for (const flight of world.flightsAt(tick)) {
         if (flight.track.owner !== player || !/tv$/i.test(flight.track.template)) continue
         const pose = makePose()
         world.pose(flight.track, flight.i, tick, pose)
-        if (inLauncher || pose.position.distanceTo(camera.position) < 8) missile = { pose, inferred: inLauncher }
+        if (inLauncher || pose.position.distanceTo(camera.position) < 8) missile = { pose, inferred: inLauncher, track: flight.track }
       }
     }
     const view = inside ? 1 : p.view
@@ -527,6 +531,7 @@ export class Rigs {
         computed()
       } else direct(MISSILE_CAMERA.insideFov)
       out.tv = true
+      out.riding = missile.track
       out.label = missile.inferred ? 'TV missile (inferred)' : 'TV missile'
     } else if (inLauncher) {
       direct(TV_AIM_CAMERA.insideFov)

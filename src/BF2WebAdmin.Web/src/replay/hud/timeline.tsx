@@ -11,9 +11,14 @@ type Marker = { t: number; kind: 'kill' | 'tv' | 'hit' | 'damage' | 'mark'; colo
 export function Timeline() {
   const scene = useScene()
   const { match, replay } = scene
-  const { startTick: start, endTick: end } = replay
-  const span = Math.max(end - start, 1)
-  const percent = (t: number) => `${(Math.min(Math.max((t - start) / span, 0), 1) * 100).toFixed(3)}%`
+  const { startTick, endTick } = replay
+  const whole = Math.max(endTick - startTick, 1)
+  /** The part of the match shown: the wheel zooms in on the pointer */
+  const [view, setView] = useState({ from: startTick, to: startTick + whole })
+  const start = view.from
+  const span = view.to - view.from
+  const zoomed = span < whole
+  const percent = (t: number) => `${(((t - start) / span) * 100).toFixed(3)}%`
   const track = useRef<HTMLDivElement>(null)
   const playhead = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
@@ -35,7 +40,7 @@ export function Timeline() {
     for (const l of match.launches) {
       if (l.kind !== 'tv') continue
       const hit = l.outcome === 'hit' || l.outcome === 'kill'
-      out.push({ t: l.start, kind: hit ? 'hit' : 'tv', color: teamVar(teamOf(l.crew, l.round)), text: `${shortName(playerName(replay, l.owner, l.start))}'s TV missile: ${launchText(l, match, replay).toLowerCase()}`, launch: l.index })
+      out.push({ t: l.start, kind: hit ? 'hit' : 'tv', color: teamVar(teamOf(l.crew, l.round)), text: `${shortName(playerName(replay, l.owner, l.start))}'s TV missile: ${launchText(l, match, replay).replace(/^./, (c) => c.toLowerCase())}`, launch: l.index })
     }
     for (const k of match.kills) {
       const victims = [...new Set(k.victims)].map((v) => shortName(playerName(replay, v, k.t))).join(' and ')
@@ -49,13 +54,38 @@ export function Timeline() {
   useEffect(() => {
     const move = (tick: number) => {
       if (playhead.current) playhead.current.style.left = `${((tick - start) / span) * 100}%`
+      // Zoomed in, the part shown follows the playhead a page at a time
+      if (span >= whole || dragging.current || (tick >= start && tick <= start + span)) return
+      const from = Math.min(Math.max(tick - span * 0.1, startTick), endTick - span)
+      if (Math.abs(from - start) > 1) setView({ from, to: from + span })
     }
     move(scene.clock.tick)
     scene.onFrame.add(move)
     return () => {
       scene.onFrame.delete(move)
     }
-  }, [scene, start, span])
+  }, [scene, start, span, whole, startTick, endTick])
+
+  useEffect(() => {
+    const element = track.current
+    if (!element) return
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const rect = element.getBoundingClientRect()
+      const share = Math.min(Math.max((e.clientX - rect.left) / Math.max(rect.width, 1), 0), 1)
+      setView((v) => {
+        const size = v.to - v.from
+        // Sideways, or with shift, it moves along
+        const along = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.shiftKey ? e.deltaY : 0
+        const next = along ? size : Math.min(Math.max(size * Math.exp(Math.sign(e.deltaY) * 0.25), 10 * TICK_RATE), whole)
+        const at = along ? v.from + (along / 600) * size : v.from + share * (size - next)
+        const from = Math.min(Math.max(at, startTick), startTick + whole - next)
+        return { from, to: from + next }
+      })
+    }
+    element.addEventListener('wheel', wheel, { passive: false })
+    return () => element.removeEventListener('wheel', wheel)
+  }, [startTick, whole])
 
   const at = (clientX: number) => {
     const rect = track.current!.getBoundingClientRect()
@@ -75,7 +105,7 @@ export function Timeline() {
           style={{ left: Math.min(Math.max(hover.x, 110), hover.width - 110) }}
         >
           <div className="font-semibold">
-            {formatTicks(hover.tick - start)}
+            {formatTicks(hover.tick - startTick, zoomed)}
             {hoverRound && (
               <span className="ml-2 font-normal text-white/70">
                 Round {hoverRound.number}, {hoverScore[0]}:{hoverScore[1]}
@@ -95,9 +125,9 @@ export function Timeline() {
         tabIndex={0}
         aria-label="Match time"
         aria-valuemin={0}
-        aria-valuemax={Math.round(span / TICK_RATE)}
-        aria-valuenow={second - Math.floor(start / TICK_RATE)}
-        aria-valuetext={formatTicks(second * TICK_RATE - start)}
+        aria-valuemax={Math.round(whole / TICK_RATE)}
+        aria-valuenow={second - Math.floor(startTick / TICK_RATE)}
+        aria-valuetext={formatTicks(second * TICK_RATE - startTick)}
         className="relative h-[46px] cursor-pointer touch-none rounded-sm focus-visible:outline-2 focus-visible:outline-[#9cc7ff]"
         onPointerDown={(e) => {
           if (e.button !== 0) return
@@ -126,6 +156,7 @@ export function Timeline() {
           setHover(null)
         }}
         onPointerLeave={() => !dragging.current && setHover(null)}
+        onDoubleClick={() => setView({ from: startTick, to: startTick + whole })}
       >
         {/* The marks' lane above, the rounds below */}
         <div className="absolute inset-x-0 bottom-0 h-[20px] overflow-hidden rounded-[3px] bg-white/8">
@@ -134,18 +165,23 @@ export function Timeline() {
             return (
               <div key={r.index} className="absolute inset-y-0 border-x border-[#0b0e13]" style={{ left: percent(r.start), width: `${((r.end - r.start) / span) * 100}%` }}>
                 <div className="absolute inset-0 opacity-45" style={{ background: teamVar(team) }} />
-                <span className="absolute inset-0 flex items-center justify-center overflow-hidden text-[11px] font-semibold text-white">{((r.end - r.start) / span) > 0.03 ? r.number : ''}</span>
+                <span className="absolute inset-0 flex items-center justify-center overflow-hidden text-[11px] font-semibold text-white">{((r.end - r.start) / span) > 0.011 ? r.number : ''}</span>
               </div>
             )
           })}
           {loop.loop && <div className="absolute inset-y-0 border-x-2 border-[var(--gold)] bg-[var(--gold)]/35" style={{ left: percent(loop.loop.from), width: `${((loop.loop.to - loop.loop.from) / span) * 100}%` }} />}
           {loop.from !== null && <div className="absolute inset-y-0 w-0.5 bg-[var(--gold)]" style={{ left: percent(loop.from) }} />}
         </div>
-        <div className="absolute inset-x-0 top-0 h-[24px]" aria-hidden>
+        <div className="absolute inset-x-0 top-0 h-[24px] overflow-x-clip" aria-hidden>
           {markers.map((m, i) => (
             <MarkerShape key={i} marker={m} left={percent(m.t)} />
           ))}
         </div>
+        {zoomed && (
+          <div className="absolute inset-x-0 -bottom-[5px] h-[2px] bg-white/12" aria-hidden>
+            <div className="absolute inset-y-0 bg-white/60" style={{ left: `${((start - startTick) / whole) * 100}%`, width: `${(span / whole) * 100}%` }} />
+          </div>
+        )}
         {hover && <div className="absolute inset-y-0 w-px bg-white/50" style={{ left: hover.x }} />}
         <div ref={playhead} className="pointer-events-none absolute inset-y-0 z-[1] -ml-px w-0.5 bg-white">
           <div className="absolute bottom-[-3px] left-1/2 size-2.5 -translate-x-1/2 rounded-full bg-white shadow" />

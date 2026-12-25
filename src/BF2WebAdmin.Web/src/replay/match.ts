@@ -413,7 +413,7 @@ export function summaryCrews(summary: Pick<ReplaySummary, 'rounds' | 'players'>)
   }
   crews.forEach((c, i) => {
     c.won = c.score > crews[1 - i].score
-    c.name = crewName(c.players, c.team === 2 ? 'Blue' : 'Red')
+    c.name = crewName(c.players, c.team === 2 ? 'US' : 'CH')
   })
   return crews
 }

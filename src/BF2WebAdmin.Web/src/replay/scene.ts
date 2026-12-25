@@ -201,6 +201,14 @@ export class ReplayScene {
     if (this.launch) this.selectLaunch(this.launch.index)
     this.lastTick = this.clock.tick
     this.lastTime = performance.now()
+    // The first picture with everything in it, and its shaders, before the loading screen goes
+    this.updateCamera(0, 0, true)
+    this.updateVehicles(this.clock.tick, 0)
+    this.camera.updateMatrixWorld()
+    this.effects.update(this.clock.tick, this.camera)
+    await this.renderer.compileAsync(this.scene, this.camera)
+    if (this.disposed) return
+    this.lastTime = performance.now()
     this.jumped = true
     this.clock.play()
     this.frameHandle = requestAnimationFrame(this.animate)
@@ -472,6 +480,7 @@ export class ReplayScene {
     if (this.effects) {
       // The motor's glow and the explosion hide the hit they come from: a selected missile is drawn by its analysis
       this.effects.group.visible = this.settings.effects && !this.analysis
+      this.effects.setHidden(this.frame.riding)
       if (this.effects.group.visible) this.effects.update(tick, this.camera)
     }
     this.arena?.update(this.camera, dtMs / 1000)
@@ -543,7 +552,7 @@ export class ReplayScene {
 
   private updateCamera(dtMs: number, dt: number, jumped: boolean) {
     if (this.mode === 'free') {
-      this.frame.inside = null
+      this.frame.inside = this.frame.riding = null
       this.frame.tv = false
       this.frame.label = 'Free'
       this.frame.fov = this.settings.fov
@@ -589,7 +598,7 @@ export class ReplayScene {
       this.viewKey = key
     }
     frame.tv = frame.cut = false
-    frame.inside = null
+    frame.inside = frame.riding = null
     if (!this.rig(mode, player, launch, this.context(dt, jumped || changed), frame)) return
     if (changed) {
       const near = this.blendFrom.position.distanceTo(frame.position) < BLEND_DISTANCE
@@ -626,6 +635,7 @@ export class ReplayScene {
         if (Math.abs(health - view.health) > 0.004) view.heli.setHealth((view.health = health))
         view.heli.setFirstPerson(own ? inside!.seat : null, inside?.cockpit)
         const crew = this.world.crewOf(track.id, tick)
+        view.heli.setCrew(crew.some((p) => p.seat === 0), crew.some((p) => p.seat === 1))
         const highlight = settings.xray && !own && !this.frame.tv && crew.length > 0
         if (highlight !== view.highlight) {
           view.highlight = highlight

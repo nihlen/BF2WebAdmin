@@ -17,20 +17,20 @@ export function Scoreboard() {
         <div className="flex w-[104px] flex-col items-center justify-center bg-[#eef1f6] px-2 py-1 text-[#0c0f14] max-sm:w-[72px]" aria-live="off">
           <span className="text-[22px] leading-none font-semibold tracking-tight max-sm:text-[17px]">{match.rounds.length ? formatTicks(Math.max(clock, 0) * 30) : 'Live'}</span>
           <span className="mt-0.5 text-[11px] leading-none font-medium text-[#4a5261]">
-            {replaying ? 'Replay' : info ? (live ? <>Round {info.number}<span className="max-sm:hidden"> of {match.rounds.length}</span></> : 'Round over') : match.rounds.length ? 'Warm-up' : 'No rounds'}
+            {replaying ? 'Replay' : info ? (live ? <>Round {info.number}{match.rounds.at(-1)!.number === match.rounds.length && <span className="max-sm:hidden"> of {match.rounds.length}</span>}</> : 'Round over') : match.rounds.length ? 'Warm-up' : 'No rounds'}
           </span>
         </div>
         <Side crew={crews[1]} index={1} />
       </div>
       {match.rounds.length > 1 && (
-        <ol className="mt-1.5 flex gap-1" aria-label="Rounds">
+        <ol className="mt-1.5 flex w-full justify-center gap-1 px-2 max-sm:gap-0.5" aria-label="Rounds">
           {match.rounds.map((r) => {
             const done = r.index < round || (r.index === round && !live)
             const team = r.winner === 0 || r.winner === 1 ? r.teams[r.winner] : 0
             return (
               <li
                 key={r.index}
-                className={cn('h-1.5 w-5 rounded-[1px] bg-white/25', r.index === round && live && 'bg-white')}
+                className={cn('h-1.5 w-5 min-w-[3px] rounded-[1px] bg-white/25', r.index === round && live && 'bg-white')}
                 style={done && team ? { background: teamVar(team) } : undefined}
                 title={`Round ${r.number}`}
               />

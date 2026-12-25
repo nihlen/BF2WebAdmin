@@ -309,7 +309,7 @@ export function ViewPanel({ onClose }: { onClose: () => void }) {
 const keys: { title: string; rows: [string, string][] }[] = [
   {
     title: 'Playback',
-    rows: [['Space', 'Play or pause'], [', .', 'One tick back or forward'], ['← →', '5 seconds back or forward'], ['↑ ↓', 'Faster or slower'], ['0', 'Normal speed'], ['[ ]', 'Previous or next round'], ['P N', 'Previous or next kill'], ['R', 'Replay the last kill, slowly'], ['L', 'Set A, then B, then clear the loop']],
+    rows: [['Space', 'Play or pause'], [', .', 'One tick back or forward'], ['← →', '5 seconds back or forward'], ['↑ ↓', 'Faster or slower'], ['0', 'Normal speed'], ['[ ]', 'Previous or next round'], ['P N', 'Previous or next kill'], ['R', 'Replay the last kill, slowly'], ['L', 'Set A, then B, then clear the loop'], ['Wheel', 'Zoom the timeline, double-click for all of it']],
   },
   { title: 'Cameras', rows: [['1 – 4', 'Pick a player'], ...cameras.map((c): [string, string] => [c.key, c.label]), ['Drag, wheel', 'Turn and zoom around the subject']] },
   {

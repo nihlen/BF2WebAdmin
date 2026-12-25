@@ -30,8 +30,8 @@ The JSON shapes and the decoded tracks are in `src/BF2WebAdmin.Web/src/replay/ty
 
 Every tick is kept: positions to 5 mm, rotations to 0.01 degree, the cameras and weapons in their vehicle's frame, the
 flights of TV missiles and rockets, every shot, every hit's damage, and for each TV missile where the server tested its
-targets (the blue hitboxes; the red ones are where the vehicles are). A 2v2 match with bots takes about 20 KB a minute,
-so half an hour is well under a megabyte. The module sends a stream's latest frame only, so a few ticks are missing under
+targets (the blue hitboxes; the red ones are where the vehicles are). A 2v2 match with bots takes 18 KB a minute
+(22.6 minutes: 0.4 MB), so half an hour is well under a megabyte. The module sends a stream's latest frame only, so a few ticks are missing under
 load; the player blends over gaps of up to 4 ticks.
 
 ### How a segment is coded
@@ -64,6 +64,11 @@ and the live viewer see none of the difference: they get the same rates and proj
 
 A minute is written when it is over. When WebAdmin stops it finishes the files; after a crash the store finishes a
 cut-off file at the next start, which then lacks at most the last minute.
+
+### What it costs
+
+Measured with four bots on the local test server on 2026-12-25: the game server's process used 2.3 % of a core without a
+recording and 2.5 % with one, and sent 22 and 53 KB a second (to WebAdmin and the bots together).
 
 ## Files
 

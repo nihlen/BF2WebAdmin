@@ -54,7 +54,7 @@ look like a file to the server's fallback route.
 | `hud/` | The broadcast graphics, the timeline and the panels |
 | `arena*.ts`, `helis.ts`, `effects.ts` | The map, the helicopters, and tracers, smoke and explosions |
 
-The pure files (the first two rows) import with `.ts` and without `@/`, so `npm test` runs them in Node. In development
+The pure files (the first five rows) import with `.ts` and without `@/`, so `npm test` runs them in Node. In development
 `/replays/mock` is a made-up match with lag, and `/replays?mock` a list of them; neither needs a server or a file.
 
 ```powershell

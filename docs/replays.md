@@ -24,6 +24,54 @@ of the payload, payload. A file is only ever appended to, so one cut off by a cr
 | `FOOT` | raw-deflated JSON, `ReplayFoot`: last chunk, followed by `u32` its offset and `BF2E` |
 
 The JSON shapes and the decoded tracks are in `src/BF2WebAdmin.Web/src/replay/types.ts`. Unknown chunks are skipped.
+`node scripts/replay-info.ts <file>` (in `src/BF2WebAdmin.Web`) prints what a file holds and where its bytes go.
+
+### Precision and size
+
+Every tick is kept: positions to 5 mm, rotations to 0.01 degree, the cameras and weapons in their vehicle's frame, the
+flights of TV missiles and rockets, every shot, every hit's damage, and for each TV missile where the server tested its
+targets (the blue hitboxes; the red ones are where the vehicles are). A 2v2 match with bots takes about 20 KB a minute,
+so half an hour is well under a megabyte. The module sends a stream's latest frame only, so a few ticks are missing under
+load; the player blends over gaps of up to 4 ticks.
+
+### How a segment is coded
+
+`SymbolCoder.cs` and `ReplaySegment.cs` (`Replays/`), read by `src/replay/format.ts`. After `u32` first and last tick
+comes one range-coded stream (LZMA's binary coder, 12-bit probabilities, each the mean of a fast and a slow estimate):
+the strings, then for each kind of track (`ReplaySegment.Layout`) its tracks, each with its key, its ticks and its
+columns. A column is the errors of a prediction from the one, two or three values before (the smallest, in 2 bits; 0 is a
+column that never changes), as a zero flag, a sign, a bit length and its bits; how large the last errors were chooses the
+probabilities. The same C# methods encode and decode, so the two cannot differ. **A change to them or to the layout is a
+change of `ReplayFile.Version` and of `format.ts`.** The units are in the head (`scale`) and can change freely.
+
+## Recording
+
+`ReplayRecorder` (one per game server) gets the admin channel's frames and events from `AdminStateApplier`.
+`DemoModule`, on every server, tells it about the 2v2 matches.
+
+- **On its own** (`Replays:AutoRecord`, on by default): when a crew says ready, the recorder is *armed*: the streams go to
+  30 Hz and it keeps the last 20 seconds. The first round starts a recording with those seconds. It ends 6 s after the
+  match, after 10 minutes without a round (the next round starts a new file with the same `matchId`), or when the game
+  server's link closes.
+- **By hand**: `.demo start`, `.demo stop` and `.demo mark` (a bookmark) in game, or the web UI, on any server and in any
+  game mode. `.demo` tells anyone whether the game is recorded. Such a recording goes on through matches and ends after
+  `Replays:MaxManualMinutes` at the latest.
+
+While it records, the module also sends `Damage`, `ProjectileFired`/`ProjectileHit` and `WeaponFire` events. The modules
+and the live viewer see none of the difference: they get the same rates and projectiles as before.
+
+A minute is written when it is over. When WebAdmin stops it finishes the files; after a crash the store finishes a
+cut-off file at the next start, which then lacks at most the last minute.
+
+## Files
+
+`Replays:Directory` (default `Replays` in the working directory, **a volume in a container**), a folder per month:
+`2026-12/20261225-045150_dalian_2_v_2_7a2780de720f.bf2r`. There is no database: `ReplayStore` reads the ends of the files
+when WebAdmin starts, so files can be copied in and out while it is stopped. `Replays:MaxAgeDays` and
+`Replays:MaxTotalMegabytes` (0, the default: no limit) delete the oldest.
+
+A file holds the players' names and a hash of their key (`ReplayFile.PlayerId`), not their CD-key hash or address, so it
+can be given to others. It does hold the chat.
 
 ## API
 

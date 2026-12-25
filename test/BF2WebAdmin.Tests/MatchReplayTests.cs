@@ -315,9 +315,9 @@ public sealed class MatchReplayTests : IDisposable
         Assert.Equal("recording", server.Recorder.Status.State);
         Assert.True(server.Recorder.Mark("nice"));
 
-        // The link closes: the file is finished
-        server.Recorder.OnClosed();
-        await server.Recorder.LastWrite;
+        // WebAdmin stops: the file is finished first
+        await store.StopAsync(CancellationToken.None);
+        Assert.True(server.Recorder.LastWrite.IsCompleted);
         Assert.Equal("nice", (string)Read().Events.Last()["label"]!);
 
         var replay = Assert.Single(store.List());

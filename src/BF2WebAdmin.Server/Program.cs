@@ -78,6 +78,7 @@ try
     builder.Services.AddSingleton<ViewerRegistry>();
     builder.Services.Configure<BF2WebAdmin.Server.Replays.ReplaySettings>(builder.Configuration.GetSection("Replays"));
     builder.Services.AddSingleton<BF2WebAdmin.Server.Replays.ReplayStore>();
+    builder.Services.AddHostedService(services => services.GetRequiredService<BF2WebAdmin.Server.Replays.ReplayStore>());
     builder.Services.AddSingleton(services => new MissileArchive(services.GetService<TimeProvider>() ?? TimeProvider.System));
     builder.Services.AddSingleton<BF2WebAdmin.Server.Api.CommandLog>();
     builder.Services.AddSingleton<ServerHealthStore>();

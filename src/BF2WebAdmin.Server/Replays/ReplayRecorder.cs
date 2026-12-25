@@ -385,6 +385,7 @@ public sealed class ReplayRecorder
         var recording = new Recording(head, queue);
         LastWrite = Task.Run(() => WriteAsync(recording, file));
         _recording = recording;
+        _store.SetRecording(this, true);
         recording.LastRoundTick = next;
         _logger.LogInformation("Recording {ServerId}: replay {ReplayId} started ({Trigger})", _server.Id, head.Id, trigger);
 
@@ -480,6 +481,12 @@ public sealed class ReplayRecorder
             lock (_lock)
                 if (_recording == recording)
                     _recording = null;
+        }
+        finally
+        {
+            lock (_lock)
+                if (_recording == null)
+                    _store!.SetRecording(this, false);
         }
     }
 

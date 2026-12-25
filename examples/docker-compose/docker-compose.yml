@@ -17,6 +17,7 @@ services:
       - "./bf2/webadmin/Data:/app/Data"
       - "./bf2/webadmin/Logs:/app/Logs"
       - "./bf2/webadmin/ServerLogs:/app/ServerLogs"
+      - "./bf2/webadmin/Replays:/app/Replays"
       - "./appsecrets.json:/app/Configuration/appsecrets.json"
 
   # The game servers: OpenBF2 with the server extension. Their serverext.cfg needs (see the README):

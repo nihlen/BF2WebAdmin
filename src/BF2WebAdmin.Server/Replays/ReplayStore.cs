@@ -26,7 +26,7 @@ public sealed class ReplaySettings
 /// The replay files on disk. There is no database: at startup it reads the ends of every file (a file that was cut off is
 /// finished first) and keeps the summaries in memory.
 /// </summary>
-public sealed class ReplayStore(IOptions<ReplaySettings> settings, ILogger<ReplayStore> logger, TimeProvider timeProvider)
+public sealed class ReplayStore(IOptions<ReplaySettings> settings, ILogger<ReplayStore> logger, TimeProvider timeProvider) : IHostedService
 {
     private sealed record Entry(string Path, ReplaySummary Summary);
 
@@ -37,6 +37,32 @@ public sealed class ReplayStore(IOptions<ReplaySettings> settings, ILogger<Repla
     public ReplaySettings Settings => settings.Value;
 
     public string Root => Path.GetFullPath(settings.Value.Directory);
+
+    private readonly ConcurrentDictionary<ReplayRecorder, bool> _recording = new();
+
+    /// <summary>The recorders with an open file, which are to finish it when WebAdmin stops.</summary>
+    internal void SetRecording(ReplayRecorder recorder, bool recording)
+    {
+        if (recording)
+            _recording[recorder] = true;
+        else
+            _recording.TryRemove(recorder, out _);
+    }
+
+    /// <summary>Reads the files in the background, so that the first list does not wait for it.</summary>
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        _ = Task.Run(ApplyLimits, CancellationToken.None);
+        return Task.CompletedTask;
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        var recorders = _recording.Keys.ToList();
+        foreach (var recorder in recorders)
+            recorder.OnClosed();
+        await Task.WhenAll(recorders.Select(r => r.LastWrite)).WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    }
 
     /// <summary>All replays, newest first, running recordings included.</summary>
     public IReadOnlyList<ReplaySummary> List()

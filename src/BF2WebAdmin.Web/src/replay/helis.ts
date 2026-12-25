@@ -65,8 +65,8 @@ export interface HeliInfo {
   smoke: Vector3
   /** Below these fractions of full health: light smoke, heavy smoke, fire */
   smokeAt: number[]
-  /** The gun's muzzle with the turret at rest */
-  muzzle: Vector3
+  /** Where the gun's muzzle is when the gunner aims this way (a unit vector in the model's frame) */
+  muzzle(aim: Vector3, out: Vector3): Vector3
 }
 
 export interface Models {
@@ -262,6 +262,10 @@ const TAIL_SPEED = 21 * Math.PI * 2
 /** Slower than this fraction of real time the blades are drawn; faster, the game's blur disc (blades would strobe) */
 const BLADES_BELOW = 0.3
 
+/** The turret's yaw and the barrel's pitch for an aim in the helicopter's frame, as far as they turn */
+const gunYaw = (aim: Vector3) => MathUtils.clamp(Math.atan2(-aim.x, -aim.z), -TURRET_YAW, TURRET_YAW)
+const gunPitch = (aim: Vector3) => MathUtils.clamp(Math.asin(MathUtils.clamp(aim.y, -1, 1)), BARREL_DOWN, BARREL_UP)
+
 type Shared = { nodes: Map<string, Object3D>; textures: TextureSet; env: Texture; info: Record<string, VehicleJson> }
 
 class ArenaHeli implements HeliModel {
@@ -421,8 +425,8 @@ class ArenaHeli implements HeliModel {
       return
     }
     _dir.copy(_forward).applyQuaternion(rotationLocal)
-    const yaw = MathUtils.clamp(Math.atan2(-_dir.x, -_dir.z), -TURRET_YAW, TURRET_YAW)
-    const pitch = MathUtils.clamp(Math.asin(MathUtils.clamp(_dir.y, -1, 1)), BARREL_DOWN, BARREL_UP)
+    const yaw = gunYaw(_dir)
+    const pitch = gunPitch(_dir)
     turn('turret', Y, yaw)
     turn('barrel', X, pitch)
     turn('sensors', Y, yaw)
@@ -661,12 +665,24 @@ async function loadArena(renderer: WebGLRenderer, onProgress: (loaded: number, t
         const v = info[name]
         const node = nodes.get(name)
         if (!v || !node) return null
-        const muzzle = node.getObjectByName(`${name.replace('ahe_', '')}_muzzle`)
+        // The gun's chain: the turret on the body, the barrel on the turret, the muzzle on the barrel
         node.updateMatrixWorld(true)
+        const [turret, barrel, muzzle, spin] = ['turret', 'barrel', 'muzzle', 'spin'].map((part) => {
+          const o = node.getObjectByName(`${name.replace('ahe_', '')}_${part}`)
+          return o ? node.worldToLocal(o.getWorldPosition(new Vector3())) : null
+        })
+        // The AH-1Z's is a hand's breadth above its barrels
+        if (muzzle && spin) muzzle.setY(spin.y)
         return {
           smoke: new Vector3(v.smoke[0], v.smoke[1], -v.smoke[2]),
           smokeAt: v.smokeAt.map((percent) => percent / 100),
-          muzzle: muzzle ? node.worldToLocal(muzzle.getWorldPosition(new Vector3())) : new Vector3(0, -1, -5),
+          muzzle: (aim, out) => {
+            if (!turret || !barrel || !muzzle) return out.set(0, -1, -5)
+            // Both before out is written: it may be the same vector
+            const [yaw, pitch] = [gunYaw(aim), gunPitch(aim)]
+            out.subVectors(muzzle, barrel).applyAxisAngle(X, pitch)
+            return out.add(barrel).sub(turret).applyAxisAngle(Y, yaw).add(turret)
+          },
         }
       },
       effects: { ...atlas, texture: textures.get('effects.webp') },

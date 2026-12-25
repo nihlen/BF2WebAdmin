@@ -160,7 +160,7 @@ type Blast = {
 type Surface = 'air' | 'ground' | 'water' | 'metal'
 const SURFACES: Surface[] = ['air', 'ground', 'water', 'metal']
 
-const DEFAULT_INFO: HeliInfo = { smoke: new Vector3(0, 0.8, 2.5), smokeAt: [0.6, 0.35, 0.1], muzzle: new Vector3(0, -1, -5) }
+const DEFAULT_INFO: HeliInfo = { smoke: new Vector3(0, 0.8, 2.5), smokeAt: [0.6, 0.35, 0.1], muzzle: (_aim, out) => out.set(0, -1, -5) }
 
 const _m = new Matrix4()
 const _m2 = new Matrix4()
@@ -168,6 +168,9 @@ const _p = new Vector3()
 const _v = new Vector3()
 const _s = new Vector3()
 const _q = new Quaternion()
+const _r = new Quaternion()
+/** A shot from further than this (metres) from the model's muzzle flashes where the server had it */
+const MUZZLE_NEAR = 5
 const _q2 = new Quaternion()
 const ONE = new Vector3(1, 1, 1)
 
@@ -621,15 +624,19 @@ export class Effects {
     } else this.bulletHit(i, age - end, SURFACES[this.shotOn[i]], vx / speed, vy / speed, vz / speed)
 
     if (age < 0.7) {
-      // The muzzle moves on with the helicopter
+      // At the model's muzzle, which has moved on with the helicopter since the shot
       const root = replay.shots.root[i]
       const v = this.vehicles.find((c) => c.track.id === root && ticks[i] >= c.track.ticks[0] && ticks[i] <= c.track.ticks[c.track.ticks.length - 1])
-      _s.set(0, 0, 0)
-      if (v) this.velocity(v.track, ticks[i] + 1, _s)
-      const carried = Math.min(age, 0.06)
-      const x = origin[o] + _s.x * carried
-      const y = origin[o + 1] + _s.y * carried
-      const z = -origin[o + 2] + _s.z * carried
+      _s.set(origin[o], origin[o + 1], -origin[o + 2])
+      if (v) {
+        const now = ticks[i] + Math.min(age, 0.06) * TICK_RATE
+        this.rotation(v.track, now, _q)
+        _v.set(vx / speed, vy / speed, vz / speed).applyQuaternion(_r.copy(_q).invert())
+        v.info.muzzle(_v, _v).applyQuaternion(_q)
+        if (this.position(v.track, now, _p)) _v.add(_p)
+        if (_v.distanceTo(_s) < MUZZLE_NEAR) _s.copy(_v)
+      }
+      const { x, y, z } = _s
       if (age < 0.055) {
         const fade = 1 - age / 0.055
         const size = 0.5 + random(i, 3) * 0.35

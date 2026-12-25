@@ -184,6 +184,11 @@ async function main() {
         h.group.position.set(v.pos[i * 3], v.pos[i * 3 + 1], -v.pos[i * 3 + 2])
         h.group.rotation.set((-v.rot[i * 3 + 1] * Math.PI) / 180, (-v.rot[i * 3] * Math.PI) / 180, (v.rot[i * 3 + 2] * Math.PI) / 180, 'YXZ')
         h.setHealth(v.health[i])
+        // The gun along the vehicle's last shot
+        let n = replay.shots.ticks.length - 1
+        while (n >= 0 && (replay.shots.root[n] !== v.id || replay.shots.ticks[n] > tick)) n--
+        const { velocity } = replay.shots
+        if (n >= 0) h.setGun(h.group.quaternion.clone().invert().multiply(new Quaternion().setFromUnitVectors(new Vector3(0, 0, -1), new Vector3(velocity[n * 3], velocity[n * 3 + 1], -velocity[n * 3 + 2]).normalize())))
         h.update(1 / 60)
       }
       effects.update(tick, camera)

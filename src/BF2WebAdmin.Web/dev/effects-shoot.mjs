@@ -73,7 +73,7 @@ if (set === 'effects') {
   const missileWater = impact.find((e) => e.template.includes('hellfire') && e.p[0] < -150)
   const dead = impact.find((e) => e.k === 'destroyed')
   await beside('gun-side', 45.4, 'v0', [-12, 3, 10])
-  await beside('gun-muzzle', 45.4, 'v0', [-4, 0, -9])
+  await beside('gun-muzzle', 45, 'v0', [-4, 0, -9])
   await beside('gun-wide', 46.4, 'v0', [-45, 25, 45])
   await beside('missile-near', 74.5, 'p0', [-4, 1.2, 3.5])
   await beside('missile-mid', 76.5, 'p0', [-9, 4, 14])

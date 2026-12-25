@@ -1,0 +1,215 @@
+import { Quaternion, Vector3 } from 'three'
+import { rotToQuaternion } from '../viewer/coords.ts'
+import { type Match, isAttackHeli, playerById } from './match.ts'
+import { MAX_GAP, presentAt, samplePosition, sampleRotation, sampleVelocity } from './track.ts'
+import type { AimTrack, PlayerTrack, ProjectileTrack, Replay, VehicleTrack } from './types.ts'
+
+// The state of everything at a tick, interpolated, in the scene's coordinates. Reads the replay only.
+
+export type Pose = { position: Vector3; quaternion: Quaternion }
+export const makePose = (): Pose => ({ position: new Vector3(), quaternion: new Quaternion() })
+
+export type PlayerSample = {
+  id: number
+  team: number
+  /** 0 dead, 1 alive, 2 man down */
+  life: number
+  seated: boolean
+  root: number
+  seat: number
+  view: number
+  lag: number
+  ping: number
+  track: PlayerTrack
+  i: number
+}
+
+const _q = new Quaternion()
+const _v = new Vector3()
+
+function group<T>(items: T[], keyOf: (item: T) => number) {
+  const map = new Map<number, T[]>()
+  for (const item of items) {
+    const list = map.get(keyOf(item))
+    if (list) list.push(item)
+    else map.set(keyOf(item), [item])
+  }
+  return map
+}
+
+export class ReplayWorld {
+  readonly replay: Replay
+  readonly match: Match
+  private readonly vehicles: Map<number, VehicleTrack[]>
+  private readonly players: Map<number, PlayerTrack[]>
+  private readonly aims: Map<number, AimTrack[]>
+  /** Every flight by its first tick, and the longest: what flies at a tick is found from there */
+  private readonly flights: ProjectileTrack[]
+  private readonly longestFlight: number
+
+  constructor(replay: Replay, match: Match) {
+    this.replay = replay
+    this.match = match
+    this.vehicles = group(replay.vehicles, (v) => v.id)
+    this.players = group(replay.playerTracks, (p) => p.id)
+    this.aims = group(replay.aims, (a) => a.player)
+    this.flights = replay.projectiles.filter((p) => p.ticks.length).sort((a, b) => a.ticks[0] - b.ticks[0])
+    this.longestFlight = this.flights.reduce((n, p) => Math.max(n, p.ticks[p.ticks.length - 1] - p.ticks[0]), 0)
+  }
+
+  vehicleAt(id: number, tick: number) {
+    if (!id) return null
+    for (const track of this.vehicles.get(id) ?? []) {
+      const i = presentAt(track.ticks, tick)
+      if (i >= 0) return { track, i }
+    }
+    return null
+  }
+
+  vehiclePose(id: number, tick: number, out: Pose) {
+    const at = this.vehicleAt(id, tick)
+    if (!at) return null
+    this.pose(at.track, at.i, tick, out)
+    return at
+  }
+
+  pose(track: { ticks: Int32Array; pos: Float32Array; rot: Float32Array }, i: number, tick: number, out: Pose) {
+    samplePosition(track.ticks, track.pos, i, tick, out.position)
+    sampleRotation(track.ticks, track.rot, i, tick, out.quaternion, _q)
+    return out
+  }
+
+  velocity(track: { ticks: Int32Array; pos: Float32Array }, i: number, out: Vector3) {
+    return sampleVelocity(track.ticks, track.pos, i, out)
+  }
+
+  get playerIds() {
+    return [...this.players.keys()]
+  }
+
+  playerAt(id: number, tick: number): PlayerSample | null {
+    for (const track of this.players.get(id) ?? []) {
+      const i = presentAt(track.ticks, tick)
+      if (i < 0) continue
+      return {
+        id, team: track.team[i], life: track.life[i], seated: (track.flags[i] & 1) !== 0, root: track.root[i], seat: track.seat[i], view: track.view[i], lag: track.lag[i], ping: track.ping[i], track, i,
+      }
+    }
+    return null
+  }
+
+  /** The player's own place: their vehicle when seated, else the soldier */
+  playerPose(id: number, tick: number, out: Pose) {
+    const p = this.playerAt(id, tick)
+    if (!p) return null
+    if (p.seated) {
+      const vehicle = this.vehiclePose(p.root, tick, out)
+      if (vehicle) return { player: p, vehicle: vehicle.track, i: vehicle.i }
+    }
+    this.pose(p.track, p.i, tick, out)
+    return { player: p, vehicle: null, i: p.i }
+  }
+
+  /** The player's camera object and weapon in the world; null when the recording has none at tick */
+  aim(id: number, tick: number, camera: Pose, weapon: Pose) {
+    for (const track of this.aims.get(id) ?? []) {
+      const i = presentAt(track.ticks, tick)
+      if (i < 0) continue
+      const flags = track.flags[i]
+      const relative = track.relative[i] === 1
+      // The two frames are not mixed: across a switch (onto the TV missile and back) the sample's own holds until the next
+      const next = i + 1 < track.ticks.length && track.ticks[i + 1] - track.ticks[i] <= MAX_GAP && track.relative[i + 1] === track.relative[i] && this.sameRoot(id, track.ticks[i], track.ticks[i + 1]) ? tick : track.ticks[i]
+      if (flags & 1) this.aimPose(track.ticks, track.camPos, track.camRot, i, next, camera, relative ? 2 : 6)
+      if (flags & 2) this.aimPose(track.ticks, track.weaponPos, track.weaponRot, i, next, weapon, 2)
+      if (relative) {
+        const root = _root
+        if (!this.playerPose(id, tick, root)) return null
+        for (const pose of [camera, weapon]) {
+          pose.position.applyQuaternion(root.quaternion).add(root.position)
+          pose.quaternion.premultiply(root.quaternion)
+        }
+      }
+      return { camera: (flags & 1) !== 0, weapon: (flags & 2) !== 0, relative }
+    }
+    return null
+  }
+
+  private sameRoot(id: number, a: number, b: number) {
+    return this.playerAt(id, a)?.root === this.playerAt(id, b)?.root
+  }
+
+  private aimPose(ticks: Int32Array, pos: Float32Array, rot: Float32Array, i: number, tick: number, out: Pose, maxStep: number) {
+    samplePosition(ticks, pos, i, tick, out.position, maxStep)
+    if (tick <= ticks[i]) rotToQuaternion([rot[i * 3], rot[i * 3 + 1], rot[i * 3 + 2]], out.quaternion)
+    else sampleRotation(ticks, rot, i, tick, out.quaternion, _q)
+  }
+
+  /** The tracked projectiles in the air */
+  flightsAt(tick: number) {
+    const out: { track: ProjectileTrack; i: number }[] = []
+    let low = 0
+    let high = this.flights.length
+    const from = tick - this.longestFlight - 1
+    while (low < high) {
+      const mid = (low + high) >> 1
+      if (this.flights[mid].ticks[0] < from) low = mid + 1
+      else high = mid
+    }
+    for (let f = low; f < this.flights.length && this.flights[f].ticks[0] <= tick; f++) {
+      const i = presentAt(this.flights[f].ticks, tick)
+      if (i >= 0) out.push({ track: this.flights[f], i })
+    }
+    return out
+  }
+
+  /** The vehicles there at tick */
+  vehiclesAt(tick: number) {
+    const out: { track: VehicleTrack; i: number }[] = []
+    for (const track of this.replay.vehicles) {
+      const { ticks } = track
+      if (!ticks.length || tick < ticks[0] || tick > ticks[ticks.length - 1] + 1) continue
+      const i = presentAt(ticks, tick)
+      if (i >= 0) out.push({ track, i })
+    }
+    return out
+  }
+
+  /** Who sits in a vehicle, pilot first */
+  crewOf(root: number, tick: number) {
+    const crew: PlayerSample[] = []
+    for (const id of this.players.keys()) {
+      const p = this.playerAt(id, tick)
+      if (p && p.life !== 0 && p.seated && p.root === root) crew.push(p)
+    }
+    return crew.sort((a, b) => a.seat - b.seat)
+  }
+
+  nameOf(id: number, tick: number) {
+    return playerById(this.replay, id, tick)?.name ?? `#${id}`
+  }
+
+  /** The current ids of a crew's players at tick (an id can belong to a later player) */
+  memberIds(crew: 0 | 1, tick: number) {
+    return this.match.crews[crew].members.map((m) => {
+      for (const p of this.replay.players) if (m.ids.includes(p.id) && p.name === m.name && tick >= p.from && tick <= p.to) return p.id
+      return m.ids[0] ?? -1
+    })
+  }
+
+  /** A crew's attack helicopter at tick: the one a member sits in */
+  crewVehicle(crew: 0 | 1, tick: number) {
+    for (const id of this.memberIds(crew, tick)) {
+      const p = this.playerAt(id, tick)
+      if (!p?.seated || p.life === 0) continue
+      const at = this.vehicleAt(p.root, tick)
+      if (at && isAttackHeli(at.track.template)) return at
+    }
+    return null
+  }
+
+  speedOf(track: VehicleTrack | PlayerTrack, i: number) {
+    return this.velocity(track, i, _v).length()
+  }
+}
+
+const _root = makePose()

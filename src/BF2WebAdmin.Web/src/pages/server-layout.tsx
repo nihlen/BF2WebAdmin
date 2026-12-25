@@ -11,6 +11,7 @@ import { CopyButton } from '@/components/copy-button'
 import { Separated } from '@/components/separated'
 import { ChangeMapDialog } from '@/components/server/change-map-dialog'
 import { HealthChip } from '@/components/server/health-panel'
+import { RecordingControl } from '@/components/server/recording-control'
 import { ServerPageContext, useServerPage } from '@/components/server/server-context'
 import { SetupStrip } from '@/components/setup-checklist'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -265,7 +266,8 @@ function ServerActions({ server, snapshot, onLive }: { server: Server; snapshot:
 
   if (mobile)
     return (
-      <div className="shrink-0">
+      <div className="flex shrink-0 items-center gap-1.5">
+        {snapshot && <RecordingControl serverId={serverId} />}
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label={snapshot ? 'Round and server actions' : 'Server actions'} />}>
             {busy('restart-map', 'pause', 'next-map', 'map:', 'restart-server') ? <Loader2 className="animate-spin" /> : <Ellipsis />}
@@ -297,6 +299,7 @@ function ServerActions({ server, snapshot, onLive }: { server: Server; snapshot:
 
   return (
     <div className="flex shrink-0 items-center gap-1.5">
+      {snapshot && <RecordingControl serverId={serverId} />}
       {snapshot && pauseApart && (
         <Button variant="outline" disabled={busy('pause')} onClick={() => void actions.togglePause()}>
           {busy('pause') ? <Loader2 data-icon="inline-start" className="animate-spin" /> : paused ? <Play data-icon="inline-start" /> : <Pause data-icon="inline-start" />}

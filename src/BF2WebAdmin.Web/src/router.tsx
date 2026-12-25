@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { AboutPage } from '@/pages/about'
 import { DashboardPage } from '@/pages/dashboard'
 import { LoginPage } from '@/pages/login'
+import { ReplaysPage } from '@/pages/replays'
 import { ServerActivityPage, ServerBansPage, ServerHealthPage, ServerLivePage } from '@/pages/server'
 import { ServerGroupPage, ServerGroupTabPage } from '@/pages/server-group'
 import { ServerLayout } from '@/pages/server-layout'
@@ -56,20 +57,22 @@ const loginRoute = createRoute({
   component: LoginPage,
 })
 
-// Every other page needs a login
+/** Every page but the login needs one */
+const requireLogin = async ({ context }: { context: { queryClient: QueryClient } }) => {
+  try {
+    // No retries: when the server is down, show the error page instead of waiting through them
+    await context.queryClient.ensureQueryData({ ...meQuery, retry: false })
+  } catch (error) {
+    if (isUnauthorized(error)) throw redirect({ to: '/login' })
+    throw error
+  }
+}
+
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: 'app',
   component: AppLayout,
-  beforeLoad: async ({ context }) => {
-    try {
-      // No retries: when the server is down, show the error page instead of waiting through them
-      await context.queryClient.ensureQueryData({ ...meQuery, retry: false })
-    } catch (error) {
-      if (isUnauthorized(error)) throw redirect({ to: '/login' })
-      throw error
-    }
-  },
+  beforeLoad: requireLogin,
 })
 
 const dashboardRoute = createRoute({
@@ -158,13 +161,30 @@ export const aboutRoute = createRoute({
   component: AboutPage,
 })
 
+// The recorded matches
+export const replaysRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/replays',
+  component: ReplaysPage,
+})
+
+// The replay player fills the window, without the sidebar and app bar. three.js and the player: loaded when opened
+export const replayRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/replays/$replayId',
+  component: lazyRouteComponent(() => import('@/pages/replay'), 'ReplayPage'),
+  beforeLoad: requireLogin,
+})
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
+  replayRoute,
   appRoute.addChildren([
     dashboardRoute,
     serverAddRoute,
     serverRoute.addChildren([serverLiveRoute, serverHealthRoute, serverBansRoute, serverActivityRoute, serverGroupTabRoute, serverEditRoute, viewerRoute, builderRoute]),
     serverGroupRoute,
+    replaysRoute,
     aboutRoute,
   ]),
 ])

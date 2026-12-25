@@ -1,0 +1,77 @@
+import { formatTicks, teamVar, weaponName } from '../format-text'
+import { cn } from '@/lib/utils'
+import { useHudState, useScene } from './context'
+
+/** The crews, the score, the round and its clock, and a pip per round won */
+export function Scoreboard() {
+  const { match } = useScene()
+  const crews = useHudState((s) => s.crews?.map((c) => ({ name: c.name, team: c.team, score: c.score, alive: c.alive })))
+  const { round, clock, live, replaying } = useHudState((s) => ({ round: s.round, clock: Math.floor(s.roundClock / 30), live: s.live, replaying: s.replaying }))
+  if (!crews) return null
+  const info = match.rounds[round]
+
+  return (
+    <div className="flex flex-col items-center">
+      <div className="flex items-stretch overflow-hidden rounded-b-md">
+        <Side crew={crews[0]} index={0} />
+        <div className="flex w-[104px] flex-col items-center justify-center bg-[#eef1f6] px-2 py-1 text-[#0c0f14] max-sm:w-[72px]" aria-live="off">
+          <span className="text-[22px] leading-none font-semibold tracking-tight max-sm:text-[17px]">{match.rounds.length ? formatTicks(Math.max(clock, 0) * 30) : 'Live'}</span>
+          <span className="mt-0.5 text-[11px] leading-none font-medium text-[#4a5261]">
+            {replaying ? 'Replay' : info ? (live ? `Round ${info.number} of ${match.rounds.length}` : 'Round over') : 'No rounds'}
+          </span>
+        </div>
+        <Side crew={crews[1]} index={1} />
+      </div>
+      {match.rounds.length > 1 && (
+        <ol className="mt-1.5 flex gap-1" aria-label="Rounds">
+          {match.rounds.map((r) => {
+            const done = r.index < round || (r.index === round && !live)
+            const team = r.winner === 0 || r.winner === 1 ? r.teams[r.winner] : 0
+            return (
+              <li
+                key={r.index}
+                className={cn('h-1.5 w-5 rounded-[1px] bg-white/25', r.index === round && live && 'bg-white')}
+                style={done && team ? { background: teamVar(team) } : undefined}
+                title={`Round ${r.number}`}
+              />
+            )
+          })}
+        </ol>
+      )}
+    </div>
+  )
+}
+
+function Side({ crew, index }: { crew: { name: string; team: number; score: number; alive: boolean }; index: 0 | 1 }) {
+  return (
+    <div className={cn('flex w-[230px] items-stretch bg-[var(--plate)] max-lg:w-[170px] max-sm:w-[112px]', index === 1 && 'flex-row-reverse')}>
+      <span className="w-1.5 shrink-0" style={{ background: teamVar(crew.team) }} />
+      <span className={cn('flex min-w-0 flex-1 items-center px-3 text-[17px] font-semibold tracking-tight max-sm:px-2 max-sm:text-sm', index === 1 && 'justify-end', !crew.alive && 'text-white/45')}>
+        <span className="truncate">{crew.name}</span>
+      </span>
+      <span className="flex w-12 shrink-0 items-center justify-center text-[28px] leading-none font-semibold max-sm:w-8 max-sm:text-xl" style={{ color: teamVar(crew.team) }}>
+        {crew.score}
+      </span>
+    </div>
+  )
+}
+
+/** The round just won, under the scoreboard for a few seconds */
+export function RoundBanner() {
+  const { match } = useScene()
+  const { banner, crews } = useHudState((s) => ({ banner: s.banner, crews: s.crews?.map((c) => c.name) }))
+  if (!banner || !crews) return null
+  const round = match.rounds[banner.round]
+  const won = banner.winner === 0 || banner.winner === 1 ? banner.winner : null
+  return (
+    <div key={banner.round} className="replay-rise mt-2 flex items-center overflow-hidden rounded-md bg-[var(--plate)]" role="status">
+      <span className="self-stretch px-3 py-2 text-[15px] font-semibold text-[#0b0e13]" style={{ background: won === null ? 'var(--dim)' : teamVar(round.teams[won]) }}>
+        {won === null ? 'Draw' : `${crews[won]} wins round ${round.number}`}
+      </span>
+      <span className="px-3 text-[13px] text-white/80">
+        {round.after[0]} : {round.after[1]}
+        {banner.weapon && <span className="ml-2 text-white/55 max-sm:hidden">{weaponName(banner.weapon)}</span>}
+      </span>
+    </div>
+  )
+}

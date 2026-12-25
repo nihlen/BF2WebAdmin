@@ -1,0 +1,55 @@
+import { type Launch, type Match, playerName, shortName } from './match.ts'
+import { type Replay, TICK_RATE } from './types.ts'
+
+/** Ticks as m:ss, or m:ss.t */
+export function formatTicks(ticks: number, tenths = false) {
+  const sign = ticks < 0 ? '-' : ''
+  const seconds = Math.abs(ticks) / TICK_RATE
+  const whole = tenths ? Math.floor(seconds * 10) / 10 : Math.floor(seconds)
+  const m = Math.floor(whole / 60)
+  const s = whole - m * 60
+  return `${sign}${m}:${tenths ? s.toFixed(1).padStart(4, '0') : String(s).padStart(2, '0')}`
+}
+
+export function weaponKind(weapon: string): 'tv' | 'rocket' | 'gun' | 'other' {
+  if (/tv$/i.test(weapon)) return 'tv'
+  if (/hydra|s8|rocket/i.test(weapon)) return 'rocket'
+  if (/gun|mm|cannon/i.test(weapon)) return 'gun'
+  return 'other'
+}
+
+const weaponNames = { tv: 'TV missile', rocket: 'Rockets', gun: 'Cannon', other: '' }
+export const weaponName = (weapon: string) => weaponNames[weaponKind(weapon)] || (weapon ? weapon.replaceAll('_', ' ') : 'Crash')
+
+export const heliName = (template: string) => (/z10/i.test(template) ? 'Z-10' : /ah1z/i.test(template) ? 'AH-1Z' : template.replaceAll('_', ' '))
+
+/** A map's name as people write it: dalian_2_v_2 is Dalian 2v2 */
+export const mapTitle = (map: string) =>
+  map
+    .replace(/_(\d)_v_(\d)$/i, ' $1v$2')
+    .replaceAll('_', ' ')
+    .replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase())
+
+/** What a missile did, in a few words */
+export function launchText(launch: Launch, match: Match, replay: Replay) {
+  const collision = launch.trace?.collisions[0]
+  switch (launch.outcome) {
+    case 'kill': {
+      const kill = match.kills.find((k) => k.launch === launch.index)
+      return `Killed ${kill ? kill.victims.map((v) => shortName(playerName(replay, v, kill.t))).join(' and ') : 'the target'}`
+    }
+    case 'hit':
+      return collision && collision.part.toLowerCase() !== collision.rootTemplate.toLowerCase() ? `Hit ${collision.part.replaceAll('_', ' ')}` : 'Hit'
+    case 'object':
+      return 'Hit an object'
+    case 'terrain':
+      return 'Hit the ground or water'
+    default:
+      // Closest at the muzzle: it never got nearer
+      return launch.closest && launch.closest.tick > launch.start + 5 ? `Missed by ${launch.closest.tested.toFixed(1)} m` : 'Missed'
+  }
+}
+
+export const formatBytes = (bytes: number) => (bytes < 1_000_000 ? `${Math.max(Math.round(bytes / 1000), 1)} kB` : `${(bytes / 1_000_000).toFixed(1)} MB`)
+
+export const teamVar = (team: number) => (team === 2 ? 'var(--us)' : team === 1 ? 'var(--ch)' : 'var(--dim)')

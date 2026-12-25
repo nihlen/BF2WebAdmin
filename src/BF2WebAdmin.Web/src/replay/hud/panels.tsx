@@ -1,0 +1,337 @@
+import { X } from 'lucide-react'
+import { useMemo } from 'react'
+import { cn } from '@/lib/utils'
+import { CURRENT_COLOR, HIT_COLOR, PARTS_COLOR, SWEEP_COLOR, TESTED_COLOR } from '../colors'
+import { formatTicks, launchText, mapTitle, teamVar, weaponName } from '../format-text'
+import { type Launch, playerName, shortName } from '../match'
+import { ReplayScene } from '../scene'
+import { type Settings, updateSettings, useSettings } from '../settings'
+import { computeStats } from '../stats'
+import { TICK_RATE } from '../types'
+import { cameras } from './controls'
+import { useHudState, useScene } from './context'
+
+export function PanelFrame({ title, onClose, className, children }: { title: string; onClose: () => void; className?: string; children: React.ReactNode }) {
+  return (
+    <section aria-label={title} className={cn('replay-in pointer-events-auto flex min-h-0 flex-col overflow-hidden rounded-md bg-[rgb(9_11_15/.93)] ring-1 ring-white/10', className)}>
+      <header className="flex items-center justify-between py-1.5 pr-1.5 pl-3">
+        <h2 className="text-[14px] font-semibold">{title}</h2>
+        <button type="button" className="replay-btn !h-7 !min-w-7" aria-label={`Close ${title}`} onClick={onClose}>
+          <X />
+        </button>
+      </header>
+      {children}
+    </section>
+  )
+}
+
+const crewColor = (launch: Launch, scene: ReplayScene) => teamVar(launch.crew === null ? 0 : (scene.match.rounds[launch.round]?.teams ?? [2, 1])[launch.crew])
+
+/** Every TV missile with what became of it; a click opens its analysis */
+export function MissilePanel({ onClose }: { onClose: () => void }) {
+  const scene = useScene()
+  const { match, replay } = scene
+  const selected = useHudState((s) => s.launch)
+  const second = useHudState((s) => Math.floor(s.tick / 15))
+  const tv = useMemo(() => match.launches.filter((l) => l.kind === 'tv'), [match])
+  const groups = useMemo(() => {
+    const map = new Map<number, Launch[]>()
+    for (const l of tv) map.set(l.round, [...(map.get(l.round) ?? []), l])
+    return [...map.entries()].sort((a, b) => a[0] - b[0])
+  }, [tv])
+  const hits = tv.filter((l) => l.outcome === 'hit' || l.outcome === 'kill').length
+
+  return (
+    <PanelFrame title="TV missiles" onClose={onClose} className="w-[300px] max-sm:w-full">
+      <p className="px-3 pb-2 text-[12.5px] text-[var(--dim)]">
+        {tv.length === 0 ? 'No TV missile was fired in this recording.' : `${hits} of ${tv.length} hit. Pick one to see where the server tested it.`}
+      </p>
+      {selected !== null && match.launches[selected] && <LaunchCard launch={match.launches[selected]} />}
+      <div className="replay-scroll min-h-0 flex-1 overflow-y-auto pb-1.5">
+        {groups.map(([round, launches]) => (
+          <div key={round}>
+            <h3 className="sticky top-0 bg-[rgb(9_11_15/.96)] px-3 py-1 text-[12px] font-semibold text-white/60">{round < 0 ? 'Between rounds' : `Round ${match.rounds[round].number}`}</h3>
+            {launches.map((l) => {
+              const hit = l.outcome === 'hit' || l.outcome === 'kill'
+              const now = second * 15 >= l.start && second * 15 <= l.end
+              return (
+                <button
+                  key={l.index}
+                  type="button"
+                  aria-pressed={selected === l.index}
+                  onClick={() => (selected === l.index ? scene.selectLaunch(null) : scene.openLaunch(l.index))}
+                  className={cn('flex w-full items-baseline gap-2 px-3 py-1 text-left text-[13px] hover:bg-white/8 focus-visible:bg-white/12 focus-visible:outline-none', selected === l.index && 'bg-white/16')}
+                >
+                  <span className="w-9 shrink-0 text-white/55">{formatTicks(l.start - replay.startTick)}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="font-medium" style={{ color: crewColor(l, scene) }}>{shortName(playerName(replay, l.owner, l.start))}</span>
+                    {now && <span className="ml-1.5 inline-block size-1.5 rounded-full bg-[var(--gold)] align-middle" />}
+                    <span className={cn('block truncate text-[12px]', hit ? 'text-[#5ddb8b]' : 'text-white/60')}>{launchText(l, match, replay)}</span>
+                  </span>
+                  {l.lagMs > 0 && <span className="shrink-0 text-[12px] text-white/50">{l.lagMs} ms</span>}
+                </button>
+              )
+            })}
+          </div>
+        ))}
+      </div>
+    </PanelFrame>
+  )
+}
+
+/** The selected missile: the numbers of its hit or miss, and the ways to look at it */
+function LaunchCard({ launch }: { launch: Launch }) {
+  const scene = useScene()
+  const { playing, tick } = useHudState((s) => ({ playing: s.playing, tick: s.tick }))
+  const key = ReplayScene.keyTick(launch)
+  const collision = launch.trace?.collisions[0]
+  const { closest } = launch
+  const flight = (Math.max(launch.impact, launch.end) - launch.start) / TICK_RATE
+  const act = (label: string, onClick: () => void, pressed = false) => (
+    <button type="button" className="replay-btn !h-7 flex-1 bg-white/10 !text-[12px]" aria-pressed={pressed} onClick={onClick}>
+      {label}
+    </button>
+  )
+  return (
+    <div className="mx-2 mb-2 rounded bg-white/7 p-2 text-[12.5px]">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 [&_dd]:text-right [&_dd]:font-medium [&_dt]:text-white/60">
+        <dt>Flight</dt>
+        <dd>{flight.toFixed(1)} s</dd>
+        <dt>Shooter's lag compensation</dt>
+        <dd>{launch.lagMs ? `${launch.lagMs} ms` : 'Not recorded'}</dd>
+        {closest && (
+          <>
+            <dt className="flex items-center gap-1.5"><Dot color={TESTED_COLOR} />Closest to the tested hull</dt>
+            <dd>{closest.tested.toFixed(1)} m</dd>
+            <dt className="flex items-center gap-1.5"><Dot color={CURRENT_COLOR} />And to where it really was</dt>
+            <dd>{closest.current.toFixed(1)} m</dd>
+          </>
+        )}
+        {collision && (
+          <>
+            <dt className="flex items-center gap-1.5"><Dot color={HIT_COLOR} />Hit</dt>
+            <dd className="truncate" title={collision.part}>
+              {collision.kind === 'terrain' ? 'Ground or water' : collision.part.toLowerCase() === collision.rootTemplate.toLowerCase() ? 'Hull' : collision.part.replaceAll('_', ' ')}
+              {collision.kind === 'object' && <span className="text-white/55">{collision.rewound ? ', rewound' : ', not rewound'}</span>}
+            </dd>
+          </>
+        )}
+        <dt>Tick</dt>
+        <dd>
+          {tick - launch.start} of {key - launch.start}
+        </dd>
+      </dl>
+      <div className="mt-2 flex gap-1">
+        {act('Play', () => scene.openLaunch(launch.index, 'missile'))}
+        {act('TV', () => scene.openLaunch(launch.index, 'tv'))}
+        {act('Inspect', () => scene.inspectLaunch(), !playing && tick === key)}
+      </div>
+      <div className="mt-1 flex gap-1">
+        {act('−1 tick', () => scene.clock.step(-1))}
+        {act('+1 tick', () => scene.clock.step(1))}
+        {act('Slow', () => {
+          scene.setCamera('impact')
+          scene.clock.setSpeed(0.1)
+          scene.clock.seek(key - TICK_RATE * 0.6)
+          scene.clock.play()
+        })}
+      </div>
+    </div>
+  )
+}
+
+const Dot = ({ color }: { color: string }) => <span className="size-2 shrink-0 rounded-[2px]" style={{ background: color }} />
+
+/** What the analysis' colours mean, while a missile is selected */
+export function AnalysisLegend() {
+  const selected = useHudState((s) => s.launch !== null)
+  if (!selected) return null
+  const rows: [string, string][] = [
+    [CURRENT_COLOR, 'Where the helicopter was'],
+    [TESTED_COLOR, 'Where the server tested its hull'],
+    [PARTS_COLOR, 'Rotors and parts, not rewound'],
+    [SWEEP_COLOR, 'The missile and its step this tick'],
+    [HIT_COLOR, 'What it hit'],
+  ]
+  return (
+    <ul className="space-y-0.5 rounded-md bg-[var(--plate)] px-2.5 py-1.5 text-[12px]" aria-label="Colours of the analysis">
+      {rows.map(([color, text]) => (
+        <li key={text} className="flex items-center gap-2 text-white/80">
+          <Dot color={color} />
+          {text}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function StatsPanel({ onClose }: { onClose: () => void }) {
+  const scene = useScene()
+  const { match, replay } = scene
+  const stats = useMemo(() => computeStats(replay, match), [replay, match])
+  const score = match.rounds.at(-1)?.after ?? [0, 0]
+  const share = (hits: number, shots: number) => (shots ? `${hits}/${shots}` : '0')
+  const cell = 'px-2 py-1.5 text-right'
+  const table = 'w-full text-[13px] [&_tbody_tr]:border-t [&_tbody_tr]:border-white/8 [&_th]:px-2 [&_th]:py-1 [&_th]:text-right [&_th]:text-[12px] [&_th]:font-medium [&_th]:text-white/55'
+
+  return (
+    <PanelFrame title={`${mapTitle(replay.head.map)}: ${match.crews[0].name} ${score[0]}, ${match.crews[1].name} ${score[1]}`} onClose={onClose} className="max-h-full w-[880px] max-w-full">
+      <div className="replay-scroll min-h-0 overflow-auto px-3 pb-3">
+        <table className={table}>
+          <thead>
+            <tr>
+              <th className="!text-left">Player</th>
+              <th>Kills</th>
+              <th>Deaths</th>
+              <th title="TV missiles that hit, of those fired">TV hits</th>
+              <th title="Rockets that did damage, of those fired">Rockets</th>
+              <th>Gun rounds</th>
+              <th>Damage</th>
+              <th>Taken</th>
+              <th title="Average speed in the air">Speed</th>
+              <th title="Average height over the sea">Height</th>
+              <th>Ping</th>
+            </tr>
+          </thead>
+          <tbody>
+            {stats.players.map((p) => (
+              <tr key={p.key} className={cn(p.crew === 1 && stats.players.find((x) => x.crew === 1) === p && '!border-white/25')}>
+                <td className="px-2 py-1.5">
+                  <span className="mr-2 inline-block h-3.5 w-1 rounded-[1px] align-[-2px]" style={{ background: teamVar(match.rounds[0]?.teams[p.crew] ?? 2 - p.crew) }} />
+                  <span className="font-semibold">{shortName(p.name)}</span>
+                  <span className="ml-2 text-[12px] text-white/50">{p.seat === 0 ? 'Pilot' : p.seat === 1 ? 'Gunner' : ''}</span>
+                </td>
+                <td className={cn(cell, 'font-semibold')}>{p.kills}</td>
+                <td className={cell}>{p.deaths}</td>
+                <td className={cell}>{share(p.tvHits, p.tvShots)}</td>
+                <td className={cell}>{share(p.rocketHits, p.rocketShots)}</td>
+                <td className={cell}>{p.gunRounds}</td>
+                <td className={cell}>{Math.round(p.damageDealt)}</td>
+                <td className={cell}>{Math.round(p.damageTaken)}</td>
+                <td className={cell}>{Math.round(p.avgSpeed)} km/h</td>
+                <td className={cell}>{Math.round(p.avgAltitude)} m</td>
+                <td className={cell}>{Math.round(p.avgPing)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        {stats.rounds.length > 0 && (
+          <table className={cn(table, 'mt-4')}>
+            <thead>
+              <tr>
+                <th className="!text-left">Round</th>
+                <th className="!text-left">Winner</th>
+                <th className="!text-left">Decided by</th>
+                <th>Length</th>
+                <th>TV missiles</th>
+                <th>Damage</th>
+                <th>Score</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stats.rounds.map((r) => {
+                const info = match.rounds[r.index]
+                const won = r.winner === 0 || r.winner === 1 ? r.winner : null
+                return (
+                  <tr key={r.index} className="cursor-pointer hover:bg-white/6" onClick={() => scene.seekRoundIndex(r.index)}>
+                    <td className="px-2 py-1.5">
+                      <button type="button" className="font-semibold underline-offset-2 hover:underline focus-visible:outline-2" title="Go to this round">
+                        {r.number}
+                      </button>
+                    </td>
+                    <td className="px-2 py-1.5 font-medium" style={{ color: won === null ? undefined : teamVar(info.teams[won]) }}>{won === null ? (r.winner === -1 ? 'Draw' : 'No result') : match.crews[won].name}</td>
+                    <td className="px-2 py-1.5 text-white/75">{r.weapon ? weaponName(r.weapon) : ''}</td>
+                    <td className={cell}>{formatTicks(r.seconds * TICK_RATE)}</td>
+                    <td className={cell}>{r.tvShots[0]} : {r.tvShots[1]}</td>
+                    <td className={cell}>{Math.round(r.damage[0])} : {Math.round(r.damage[1])}</td>
+                    <td className={cn(cell, 'font-semibold')}>{info.after[0]} : {info.after[1]}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </PanelFrame>
+  )
+}
+
+type BooleanSetting = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
+const toggles: { title: string; items: [BooleanSetting, string][] }[] = [
+  { title: 'On the helicopters', items: [['plates', 'Names and health'], ['xray', 'Silhouettes through terrain (X)'], ['trails', 'Flight trails'], ['aimLines', 'Aim lines'], ['hitboxes', 'Hitboxes'], ['effects', 'Tracers, smoke and explosions']] },
+  { title: 'On the screen', items: [['crewPanels', 'Crew panels'], ['minimap', 'Minimap'], ['killFeed', 'Kill feed'], ['chat', 'Chat'], ['range', 'Distance and TV flight time'], ['tvFilter', 'Black and white TV picture']] },
+  { title: 'Playback', items: [['skipDead', 'Skip the time between rounds'], ['autoSlow', 'Slow motion on kills']] },
+]
+
+export function ViewPanel({ onClose }: { onClose: () => void }) {
+  const settings = useSettings()
+  const range = (id: 'fov' | 'sensitivity', label: string, min: number, max: number, step: number, text: string) => (
+    <label className="flex items-center gap-3 px-3 py-1 text-[13px]">
+      <span className="w-24 shrink-0 text-white/80">{label}</span>
+      <input type="range" className="min-w-0 flex-1 accent-white" min={min} max={max} step={step} value={settings[id]} onChange={(e) => updateSettings({ [id]: Number(e.target.value) })} />
+      <span className="w-9 text-right">{text}</span>
+    </label>
+  )
+  return (
+    <PanelFrame title="View" onClose={onClose} className="w-[300px] max-sm:w-full">
+      <div className="replay-scroll min-h-0 overflow-y-auto pb-2">
+        {toggles.map((group) => (
+          <fieldset key={group.title} className="pb-1.5">
+            <legend className="px-3 pt-1.5 pb-0.5 text-[12px] font-semibold text-white/55">{group.title}</legend>
+            {group.items.map(([name, label]) => (
+              <label key={name} className="flex cursor-pointer items-center gap-2.5 px-3 py-[3px] text-[13px] hover:bg-white/6">
+                <input type="checkbox" className="size-3.5 accent-white" checked={settings[name]} onChange={(e) => updateSettings({ [name]: e.target.checked })} />
+                {label}
+              </label>
+            ))}
+          </fieldset>
+        ))}
+        {range('fov', 'Field of view', 30, 80, 1, `${settings.fov}°`)}
+        {range('sensitivity', 'Mouse speed', 0.3, 3, 0.1, settings.sensitivity.toFixed(1))}
+        <label className="flex items-center gap-3 px-3 py-1 text-[13px]">
+          <span className="w-24 text-white/80">Quality</span>
+          <select className="replay-btn !h-7 flex-1 bg-white/10 [&>option]:bg-[#141821]" value={settings.quality} onChange={(e) => updateSettings({ quality: e.target.value as Settings['quality'] })}>
+            <option value="high">High</option>
+            <option value="low">Low, for slow machines</option>
+          </select>
+        </label>
+      </div>
+    </PanelFrame>
+  )
+}
+
+const keys: { title: string; rows: [string, string][] }[] = [
+  {
+    title: 'Playback',
+    rows: [['Space', 'Play or pause'], [', .', 'One tick back or forward'], ['← →', '5 seconds back or forward'], ['↑ ↓', 'Faster or slower'], ['0', 'Normal speed'], ['[ ]', 'Previous or next round'], ['P N', 'Previous or next kill'], ['R', 'Replay the last kill, slowly'], ['L', 'Set A, then B, then clear the loop']],
+  },
+  { title: 'Cameras', rows: [['1 – 4', 'Pick a player'], ...cameras.map((c): [string, string] => [c.key, c.label]), ['Drag, wheel', 'Turn and zoom around the subject']] },
+  {
+    title: 'Free camera',
+    rows: [['W A S D', 'Fly where you look'], ['Q E', 'Down or up'], ['Shift, Alt', 'Faster, slower'], ['− +', 'Flight speed'], ['Drag', 'Look around']],
+  },
+  { title: 'Screen', rows: [['M', 'TV missiles'], ['H', "The selected missile's hit"], ['J', 'Statistics'], ['X', 'Silhouettes through terrain'], ['Z', 'Hide everything but the picture'], ['Enter', 'Full screen'], ['Esc', 'Close, or clear the missile'], ['?', 'These keys']] },
+]
+
+export function HelpPanel({ onClose }: { onClose: () => void }) {
+  return (
+    <PanelFrame title="Keys" onClose={onClose} className="max-h-full w-[820px] max-w-full">
+      <div className="replay-scroll grid min-h-0 gap-x-8 gap-y-4 overflow-y-auto px-3 pb-4 sm:grid-cols-2">
+        {keys.map((group) => (
+          <div key={group.title}>
+            <h3 className="mb-1 text-[12px] font-semibold text-white/55">{group.title}</h3>
+            <dl className="space-y-[3px] text-[13px]">
+              {group.rows.map(([key, text]) => (
+                <div key={text} className="flex items-baseline gap-3">
+                  <dt className="w-24 shrink-0 font-semibold">{key}</dt>
+                  <dd className="text-white/80">{text}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ))}
+      </div>
+    </PanelFrame>
+  )
+}

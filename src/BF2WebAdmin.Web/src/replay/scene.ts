@@ -1,0 +1,941 @@
+import {
+  ACESFilmicToneMapping,
+  BoxGeometry,
+  CapsuleGeometry,
+  Color,
+  HemisphereLight,
+  Mesh,
+  MeshBasicMaterial,
+  MeshLambertMaterial,
+  PerspectiveCamera,
+  PMREMGenerator,
+  Quaternion,
+  Scene,
+  Vector3,
+  WebGLRenderer,
+} from 'three'
+import { viewerAssets } from '@/lib/static-assets'
+import { forwardOf } from '@/viewer/coords'
+import { HitboxModel, type HitboxSet, loadHitboxes } from '@/viewer/hitboxes'
+import { SpectatorControls } from '@/viewer/spectator'
+import { disposeTree } from '@/viewer/world'
+import { MissileAnalysis } from './analysis'
+import { type Arena, loadArena } from './arena'
+import { applyFrame, type CameraMode, type Frame, makeFrame, OrbitInput, type RigContext, Rigs } from './cameras'
+import { PlaybackClock } from './clock'
+import { PARTS_COLOR, teamColor, TESTED_COLOR } from './colors'
+import { planShots, type Shot, shotAt } from './director'
+import { Effects } from './effects'
+import { type HeliModel, loadModels, type Models } from './helis'
+import { type HudCrew, type HudObserved, HudStore, initialHud } from './hud-store'
+import { buildMatch, damageTaken, isAttackHeli, type Launch, type Match, roundIndexAt, scoreAt, shortName, TV_RELOAD_TICKS } from './match'
+import { Ribbon, setRibbonResolution } from './ribbon'
+import type { Settings } from './settings'
+import { type Replay, TICK_RATE, type VehicleTrack } from './types'
+import { makePose, ReplayWorld } from './world'
+
+// The replay player's engine: the clock, the scene and the cameras. It runs its own frame loop outside React; the HUD
+// reads `hud` (about 12 updates a second) and hears every frame through `onFrame`.
+
+const TRAIL_TICKS = 6 * TICK_RATE
+const TRAIL_POINTS = 90
+const HUD_MS = 80
+const BLEND_MS = 750
+/** Farther apart than this, a camera cuts instead of flying across the map */
+const BLEND_DISTANCE = 260
+
+export type LoadProgress = { map: number; models: number }
+
+type VehicleView = {
+  track: VehicleTrack
+  heli: HeliModel | null
+  box: Mesh | null
+  trail: Ribbon | null
+  aim: Ribbon | null
+  hitbox: HitboxModel | null
+  plate: Plate | null
+  highlight: boolean
+  health: number
+}
+
+type Plate = { root: HTMLDivElement; name: HTMLDivElement; bar: HTMLDivElement; text: string; width: number; shown: boolean }
+
+const _pose = makePose()
+const _pose2 = makePose()
+const _v = new Vector3()
+const _q = new Quaternion()
+const _points = Array.from({ length: TRAIL_POINTS }, () => new Vector3())
+
+export class ReplayScene {
+  readonly replay: Replay
+  readonly match: Match
+  readonly world: ReplayWorld
+  readonly clock: PlaybackClock
+  readonly hud = new HudStore()
+  readonly shots: Shot[]
+  /** Called on every rendered frame with the tick shown */
+  readonly onFrame = new Set<(tick: number) => void>()
+
+  private readonly container: HTMLElement
+  private readonly renderer: WebGLRenderer
+  private readonly plates: HTMLDivElement
+  private readonly scene = new Scene()
+  private readonly camera = new PerspectiveCamera(50, 1, 0.3, 30000)
+  private readonly spectator: SpectatorControls
+  private readonly orbit: OrbitInput
+  private readonly rigs = new Rigs()
+  private readonly resizeObserver: ResizeObserver
+  private arena: Arena | null = null
+  private models: Models | null = null
+  private effects: Effects | null = null
+  private hitboxes: HitboxSet = new Map()
+  private analysis: MissileAnalysis | null = null
+  private readonly vehicles = new Map<VehicleTrack, VehicleView>()
+  private readonly soldiers = new Map<number, Mesh>()
+  private readonly soldierGeometry = new CapsuleGeometry(0.35, 1.1, 4, 10)
+  private settings: Settings
+
+  private mode: CameraMode = 'auto'
+  private player = -1
+  private launch: Launch | null = null
+  private frameHandle = 0
+  private lastTime = 0
+  private lastTick = 0
+  private lastHud = 0
+  private jumped = true
+  private disposed = false
+  private hidden = false
+  private pausedByHiding = false
+  private readonly frame = makeFrame()
+  private readonly blendFrom = makeFrame()
+  private blend = 1
+  private viewKey = ''
+  private loopStart: number | null = null
+  private readonly frameTimes: number[] = []
+  private pixelRatio = 1
+  private slowFrames = 0
+  /** Where the auto-director's `impact` shot turns to */
+  private impactTurn = 0
+
+  constructor(container: HTMLElement, replay: Replay, settings: Settings) {
+    this.container = container
+    this.replay = replay
+    this.settings = settings
+    this.match = buildMatch(replay)
+    this.world = new ReplayWorld(replay, this.match)
+    this.shots = planShots(this.match, replay.startTick, replay.endTick)
+    this.clock = new PlaybackClock(replay.startTick, replay.endTick)
+    this.clock.dead = this.match.dead
+    this.clock.slow = this.match.kills.map((k) => ({ from: k.t - TICK_RATE * 0.9, to: k.t + TICK_RATE * 0.6 }))
+    this.clock.tick = this.match.firstAction
+    this.clock.onEvent = (event) => {
+      if (event === 'seek' || event === 'loop' || event === 'skip' || event === 'replayEnd') this.jumped = true
+      this.lastHud = 0
+    }
+
+    this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+    this.renderer.toneMapping = ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 1.05
+    this.renderer.domElement.style.cssText = 'display:block;touch-action:none;outline:none'
+    container.appendChild(this.renderer.domElement)
+    this.plates = document.createElement('div')
+    this.plates.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none'
+    container.appendChild(this.plates)
+
+    this.scene.background = new Color('#0b0d11')
+    this.scene.add(new HemisphereLight('#dfe8f2', '#5a5444', 1.1))
+    this.camera.position.set(0, 420, 420)
+    this.camera.lookAt(0, 150, 0)
+
+    this.orbit = new OrbitInput(this.renderer.domElement)
+    this.orbit.onUse = () => this.takeOver()
+    this.spectator = new SpectatorControls(this.camera, this.renderer.domElement)
+    this.spectator.whileLooking = new Set()
+
+    this.applySettings(settings)
+    this.resizeObserver = new ResizeObserver(() => this.resize())
+    this.resizeObserver.observe(container)
+    this.resize()
+    document.addEventListener('visibilitychange', this.onVisibility)
+  }
+
+  /** Loads the map and the models, then starts the frame loop */
+  async load(onProgress: (progress: LoadProgress) => void, signal: AbortSignal) {
+    const progress: LoadProgress = { map: 0, models: 0 }
+    const report = (key: keyof LoadProgress) => (loaded: number, total: number) => {
+      progress[key] = total > 0 ? Math.min(loaded / total, 1) : 0
+      onProgress({ ...progress })
+    }
+    const hitboxes = loadHitboxes(`${viewerAssets()}/models/heli-hitboxes.json`).catch((e: unknown) => {
+      console.warn('[replay] helicopter hitboxes not available', e)
+      return new Map() as HitboxSet
+    })
+    const [arena, models] = await Promise.allSettled([
+      loadArena(this.replay.head.map, this.scene, this.renderer, report('map'), signal),
+      loadModels(this.renderer, report('models'), signal),
+    ])
+    if (this.disposed || signal.aborted) {
+      if (arena.status === 'fulfilled') arena.value.dispose()
+      if (models.status === 'fulfilled') models.value.dispose()
+      signal.throwIfAborted()
+      return
+    }
+    if (arena.status === 'rejected') throw arena.reason
+    if (models.status === 'rejected') throw models.reason
+    this.arena = arena.value
+    this.models = models.value
+    this.hitboxes = await hitboxes
+    if (this.disposed) return
+    this.arena.setQuality(this.settings.quality)
+    this.spectator.minHeight = this.arena.seaLevel + 2
+    this.effects = new Effects(this.scene, this.models)
+    this.effects.setTerrain((x, z) => this.heightAt(x, z), this.arena.seaLevel)
+    this.effects.setTracks(this.replay)
+    if (!this.scene.environment) this.addEnvironment()
+    if (this.launch) this.selectLaunch(this.launch.index)
+    this.lastTick = this.clock.tick
+    this.lastTime = performance.now()
+    this.jumped = true
+    this.clock.play()
+    this.frameHandle = requestAnimationFrame(this.animate)
+  }
+
+  /** Something for the metal and glass to reflect when the arena brings nothing */
+  private addEnvironment() {
+    const generator = new PMREMGenerator(this.renderer)
+    const sky = new Scene()
+    sky.background = new Color('#9fb2c9')
+    const target = generator.fromScene(sky)
+    this.scene.environment = target.texture
+    this.scene.environmentIntensity = 0.45
+    generator.dispose()
+  }
+
+  heightAt(x: number, z: number) {
+    return this.arena?.heightAt(x, z) ?? 0
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // Commands
+
+  applySettings(settings: Settings) {
+    const quality = this.settings.quality !== settings.quality
+    this.settings = settings
+    this.clock.skipDead = settings.skipDead
+    this.clock.autoSlow = settings.autoSlow
+    this.orbit.sensitivity = settings.sensitivity
+    if (quality) this.arena?.setQuality(settings.quality)
+    this.pixelRatio = Math.min(window.devicePixelRatio, settings.quality === 'high' ? 2 : 1)
+    this.renderer.setPixelRatio(this.pixelRatio)
+    this.slowFrames = 0
+    this.lastHud = 0
+  }
+
+  get cameraMode() {
+    return this.mode
+  }
+
+  get playerId() {
+    return this.player
+  }
+
+  setCamera(mode: CameraMode, player = this.player) {
+    this.player = player
+    if (mode !== this.mode) this.orbit.reset()
+    this.mode = mode
+    const free = mode === 'free'
+    this.orbit.enabled = !free && mode !== 'pov' && mode !== 'cockpit' && mode !== 'tv'
+    this.spectator.enabled = free
+    if (free) this.spectator.syncFromCamera()
+    this.lastHud = 0
+  }
+
+  /** Picks a player: the auto-director and the cameras without a subject go to the chase camera on them */
+  setPlayer(player: number) {
+    const keeps = (['pov', 'cockpit', 'chase', 'orbit', 'flyby'] as CameraMode[]).includes(this.mode)
+    this.setCamera(keeps ? this.mode : 'pov', player)
+  }
+
+  /** Dragging the auto-director's picture keeps its camera and hands it over */
+  private takeOver() {
+    if (this.mode !== 'auto') return
+    const shot = shotAt(this.shots, this.clock.tick)
+    if (!shot || shot.camera === 'pov' || shot.camera === 'tv' || shot.camera === 'impact') return
+    this.mode = shot.camera
+    if (shot.player >= 0) this.player = shot.player
+    this.lastHud = 0
+  }
+
+  /** Whose view the picture is about: the picked player, or the auto-director's */
+  get observedId() {
+    if (this.mode === 'auto') return shotAt(this.shots, this.clock.tick)?.player ?? -1
+    if (this.launch && (this.mode === 'impact' || this.mode === 'missile' || this.mode === 'tv')) return this.launch.owner
+    return this.player
+  }
+
+  /** Shows a missile's analysis (null clears it) */
+  selectLaunch(index: number | null) {
+    this.analysis?.dispose()
+    this.analysis = null
+    this.launch = index === null ? null : (this.match.launches[index] ?? null)
+    this.clock.stopAt = null
+    if (this.launch && this.models) {
+      this.analysis = new MissileAnalysis(this.launch, this.world, this.models, this.hitboxes)
+      this.scene.add(this.analysis.group)
+    }
+    this.spectator.speed = this.launch ? 6 : 60
+    this.lastHud = 0
+  }
+
+  get selectedLaunch() {
+    return this.launch
+  }
+
+  /** The tick a launch is about: its impact, or its closest approach */
+  static keyTick(launch: Launch) {
+    return launch.impact >= 0 ? launch.impact : Math.round(launch.closest?.tick ?? launch.end)
+  }
+
+  /** Opens a missile: its whole flight, from just before the launch, stopping where it hits or passes */
+  openLaunch(index: number, camera: CameraMode = 'missile') {
+    this.selectLaunch(index)
+    if (!this.launch) return
+    this.clock.loop = null
+    this.clock.seek(this.launch.start - TICK_RATE * 0.7)
+    this.clock.stopAt = ReplayScene.keyTick(this.launch)
+    this.setCamera(camera, this.launch.owner)
+    this.clock.play()
+  }
+
+  /** The hit, frame by frame, with the camera around it */
+  inspectLaunch(index = this.launch?.index ?? -1) {
+    if (index < 0) return
+    if (this.launch?.index !== index) this.selectLaunch(index)
+    this.setCamera('impact', this.launch!.owner)
+    this.clock.pause()
+    this.clock.seek(ReplayScene.keyTick(this.launch!))
+  }
+
+  seekSeconds(seconds: number) {
+    this.clock.seek(this.clock.tick + seconds * TICK_RATE)
+  }
+
+  seekRound(direction: 1 | -1) {
+    const { rounds } = this.match
+    if (!rounds.length) return
+    const current = roundIndexAt(this.match, this.clock.tick + 3 * TICK_RATE)
+    // Back goes to this round's start first, like a music player
+    const into = current >= 0 ? this.clock.tick - rounds[current].start : 0
+    const index = direction > 0 ? current + 1 : into > 3 * TICK_RATE ? current : current - 1
+    this.seekRoundIndex(Math.min(Math.max(index, 0), rounds.length - 1))
+  }
+
+  seekRoundIndex(index: number) {
+    const round = this.match.rounds[index]
+    if (round) this.clock.seek(round.start - 2 * TICK_RATE)
+  }
+
+  seekKill(direction: 1 | -1) {
+    const lead = 4 * TICK_RATE
+    const { kills } = this.match
+    const at = this.clock.tick
+    const kill = direction > 0 ? kills.find((k) => k.t - lead > at + 1) : kills.findLast((k) => k.t < at - TICK_RATE)
+    if (kill) this.clock.seek(kill.t - lead)
+  }
+
+  instantReplay() {
+    const kill = this.match.kills.findLast((k) => k.t <= this.clock.tick)
+    if (!kill) return false
+    const launch = kill.launch >= 0 ? this.match.launches[kill.launch] : null
+    const from = launch ? Math.max(launch.start - TICK_RATE * 0.5, kill.t - 6 * TICK_RATE) : kill.t - 3 * TICK_RATE
+    this.clock.instantReplay(from, kill.t + 1.5 * TICK_RATE, 0.4)
+    return true
+  }
+
+  /** The A-B loop: the first press marks A, the second B and starts it, the third clears it */
+  toggleLoop() {
+    if (this.clock.loop) {
+      this.clock.loop = null
+      this.loopStart = null
+    } else if (this.loopStart === null || this.clock.tick <= this.loopStart + 5) this.loopStart = this.clock.tick
+    else {
+      this.clock.loop = { from: this.loopStart, to: this.clock.tick }
+      this.loopStart = null
+      this.clock.seek(this.clock.loop.from)
+      this.clock.play()
+    }
+    this.lastHud = 0
+  }
+
+  clearLoop() {
+    this.clock.loop = null
+    this.loopStart = null
+    this.lastHud = 0
+  }
+
+  setKey(code: string, down: boolean) {
+    this.spectator.setKey(code, down)
+  }
+
+  clearKeys() {
+    this.spectator.clearKeys()
+  }
+
+  /** The flight speed of the free camera, m/s */
+  changeFlySpeed(factor: number) {
+    this.spectator.speed = Math.min(Math.max(this.spectator.speed * factor, 2), 600)
+  }
+
+  /** The picture without the HUD */
+  screenshot(): Promise<Blob | null> {
+    this.render()
+    return new Promise((resolve) => this.renderer.domElement.toBlob(resolve, 'image/png'))
+  }
+
+  get canvas() {
+    return this.renderer.domElement
+  }
+
+  get info() {
+    return this.renderer.info
+  }
+
+  get averageFrameMs() {
+    return this.frameTimes.length ? this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length : 0
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // Frame
+
+  private onVisibility = () => {
+    this.hidden = document.hidden
+    if (this.hidden) {
+      this.pausedByHiding = this.clock.playing
+      if (this.clock.playing) this.clock.pause()
+      this.clearKeys()
+    } else {
+      this.lastTime = performance.now()
+      if (this.pausedByHiding) this.clock.play()
+      this.pausedByHiding = false
+    }
+  }
+
+  private animate = (now: number) => {
+    if (this.disposed) return
+    this.frameHandle = requestAnimationFrame(this.animate)
+    const elapsed = now - this.lastTime
+    const dtMs = Math.min(elapsed, 100)
+    this.lastTime = now
+    this.frameTimes.push(elapsed)
+    if (this.frameTimes.length > 120) this.frameTimes.shift()
+    this.adaptResolution(elapsed)
+
+    this.clock.advance(dtMs)
+    const { tick } = this.clock
+    const dt = (tick - this.lastTick) / TICK_RATE
+    // A seek, and any step back: the springs of the cameras start over
+    const jumped = this.jumped || dt < 0 || dt > 1.2
+    this.jumped = false
+    this.lastTick = tick
+
+    this.updateCamera(dtMs, jumped ? 0 : dt, jumped)
+    this.updateVehicles(tick, jumped ? 0 : dt)
+    this.updateSoldiers(tick)
+    this.analysis?.update(tick)
+    if (this.effects) {
+      // The motor's glow and the explosion hide the hit they come from: a selected missile is drawn by its analysis
+      this.effects.group.visible = this.settings.effects && !this.analysis
+      if (this.effects.group.visible) this.effects.update(tick, this.camera)
+    }
+    this.arena?.update(this.camera, dtMs / 1000)
+    this.render()
+    this.updatePlates(tick)
+    for (const listener of this.onFrame) listener(tick)
+    if (now - this.lastHud > HUD_MS) {
+      this.lastHud = now
+      this.publish(tick)
+    }
+  }
+
+  private render() {
+    this.renderer.render(this.scene, this.camera)
+  }
+
+  /** A slow machine gets fewer pixels before it gets fewer frames */
+  private adaptResolution(elapsed: number) {
+    if (this.hidden || elapsed > 400) return
+    this.slowFrames = elapsed > 24 ? this.slowFrames + 1 : Math.max(this.slowFrames - 0.5, 0)
+    if (this.slowFrames > 90 && this.pixelRatio > 0.75) {
+      this.pixelRatio = Math.max(this.pixelRatio * 0.8, 0.75)
+      this.renderer.setPixelRatio(this.pixelRatio)
+      this.slowFrames = 0
+    }
+  }
+
+  private context(dt: number, jumped: boolean): RigContext {
+    return {
+      world: this.world, tick: this.clock.tick, dt, jumped, width: this.container.clientWidth, height: this.container.clientHeight, fov: this.settings.fov,
+      seaLevel: this.arena?.seaLevel ?? 141.4, heightAt: (x, z) => this.heightAt(x, z), user: this.orbit,
+    }
+  }
+
+  private rig(mode: CameraMode, player: number, launch: Launch | null, c: RigContext, out: Frame): boolean {
+    switch (mode) {
+      case 'pov':
+      case 'cockpit':
+        // The dead have no camera: watch where they went down from outside
+        return this.rigs.pov(player, c, out, mode === 'cockpit') !== null || this.rigs.chase(player, c, out) || this.rigs.versus(c, out)
+      case 'chase':
+        return this.rigs.chase(player, c, out) || this.rigs.versus(c, out)
+      case 'orbit':
+        return this.rigs.orbit(player, c, out) || this.rigs.versus(c, out)
+      case 'flyby':
+        return this.rigs.flyby(player, c, out) || this.rigs.versus(c, out)
+      case 'missile':
+        return launch ? this.rigs.missile(launch, c, out) : this.rigs.chase(player, c, out)
+      case 'tv':
+        return launch ? this.rigs.tv(launch, c, out) : this.rig('pov', player, null, c, out)
+      case 'impact':
+        return launch ? this.rigs.impact(launch, c, out, this.impactTurn) : this.rigs.versus(c, out)
+      case 'top':
+        return this.rigs.top(c, out)
+      default:
+        return this.rigs.versus(c, out)
+    }
+  }
+
+  /** The missile the missile cameras ride on: the selected one, else the player's (or anyone's) in the air, held a moment */
+  private launchFor(player: number) {
+    if (this.launch) return this.launch
+    const { tick } = this.clock
+    const flying = this.match.launches.filter((l) => l.kind === 'tv' && tick >= l.start && tick <= l.end + TICK_RATE)
+    return flying.findLast((l) => l.owner === player) ?? flying.at(-1) ?? null
+  }
+
+  private shownMode: CameraMode = 'versus'
+
+  private updateCamera(dtMs: number, dt: number, jumped: boolean) {
+    if (this.mode === 'free') {
+      this.frame.inside = null
+      this.frame.tv = false
+      this.frame.label = 'Free'
+      this.frame.fov = this.settings.fov
+      this.shownMode = 'free'
+      this.viewKey = 'free'
+      this.blend = 1
+      if (Math.abs(this.camera.fov - this.settings.fov) > 1e-3) {
+        this.camera.fov = this.settings.fov
+        this.camera.updateProjectionMatrix()
+      }
+      this.spectator.update(dtMs)
+      const floor = this.heightAt(this.camera.position.x, this.camera.position.z) + 0.6
+      if (this.camera.position.y < floor) this.camera.position.y = floor
+      return
+    }
+    const { tick } = this.clock
+    let mode = this.mode
+    let { player } = this
+    let launch: Launch | null
+    let key: string
+    if (mode === 'auto') {
+      const shot = shotAt(this.shots, tick)
+      if (!shot) return
+      mode = shot.camera
+      player = shot.player
+      launch = shot.launch >= 0 ? this.match.launches[shot.launch] : this.launchFor(player)
+      this.impactTurn = shot.camera === 'impact' ? ((tick - shot.from) / TICK_RATE) * 0.14 : 0
+      key = `auto:${shot.from}`
+    } else {
+      launch = this.launchFor(player)
+      this.impactTurn = 0
+      key = `${mode}:${player}:${mode === 'missile' || mode === 'tv' || mode === 'impact' ? (launch?.index ?? '') : ''}`
+    }
+    this.shownMode = mode
+
+    const { frame } = this
+    const changed = key !== this.viewKey
+    if (changed) {
+      Object.assign(this.blendFrom, { fov: this.camera.fov, cut: frame.cut })
+      this.blendFrom.position.copy(this.camera.position)
+      this.blendFrom.quaternion.copy(this.camera.quaternion)
+      this.rigs.reset()
+      this.viewKey = key
+    }
+    frame.tv = frame.cut = false
+    frame.inside = null
+    if (!this.rig(mode, player, launch, this.context(dt, jumped || changed), frame)) return
+    if (changed) {
+      const near = this.blendFrom.position.distanceTo(frame.position) < BLEND_DISTANCE
+      this.blend = near && !jumped && !frame.cut && !this.blendFrom.cut ? 0 : 1
+    } else if (jumped) this.blend = 1
+    if (this.blend < 1) {
+      this.blend = Math.min(this.blend + dtMs / BLEND_MS, 1)
+      const u = this.blend * this.blend * (3 - 2 * this.blend)
+      frame.position.lerpVectors(this.blendFrom.position, frame.position, u)
+      frame.quaternion.copy(_q.copy(this.blendFrom.quaternion).slerp(frame.quaternion, u))
+      frame.fov = this.blendFrom.fov + (frame.fov - this.blendFrom.fov) * u
+    }
+    applyFrame(this.camera, frame)
+  }
+
+  private updateVehicles(tick: number, dt: number) {
+    const { settings, models } = this
+    if (!models) return
+    const seen = new Set<VehicleTrack>()
+    const inside = this.frame.inside
+    for (const { track, i } of this.world.vehiclesAt(tick)) {
+      seen.add(track)
+      const view = this.vehicles.get(track) ?? this.addVehicle(track, models)
+      this.world.pose(track, i, tick, _pose)
+      const attack = isAttackHeli(track.template)
+      const object = view.heli?.group ?? view.box!
+      object.position.copy(_pose.position)
+      object.quaternion.copy(_pose.quaternion)
+      const own = inside?.root === track.id
+      const drawnByAnalysis = this.analysis?.hides(track.id, tick) ?? false
+      object.visible = !drawnByAnalysis
+      if (view.heli) {
+        const health = track.health[i]
+        if (Math.abs(health - view.health) > 0.004) view.heli.setHealth((view.health = health))
+        view.heli.setFirstPerson(own ? inside!.seat : null)
+        const highlight = settings.xray && !own && !this.frame.tv
+        if (highlight !== view.highlight) view.heli.setHighlight((view.highlight = highlight) ? teamColor(track.team[i]) : null)
+        const gunner = attack ? this.world.crewOf(track.id, tick).find((p) => p.seat === 1) : undefined
+        const aim = gunner ? this.world.aim(gunner.id, tick, _pose2, _aim) : null
+        view.heli.setGun(aim?.weapon ? _q.copy(_pose.quaternion).invert().multiply(_aim.quaternion) : null)
+        view.heli.update(dt)
+        if (view.aim) {
+          view.aim.mesh.visible = settings.aimLines && !!aim?.weapon && !own
+          if (view.aim.mesh.visible) {
+            forwardOf(_aim.quaternion, _v)
+            view.aim.setPoints([_aim.position.clone().addScaledVector(_v, 450), _aim.position.clone().addScaledVector(_v, 150), _aim.position])
+          }
+        }
+      }
+      if (view.trail) {
+        view.trail.mesh.visible = settings.trails && !this.frame.tv
+        if (view.trail.mesh.visible) this.updateTrail(view.trail, track, i, tick)
+      }
+      const hitbox = settings.hitboxes && attack && !own && !drawnByAnalysis ? this.hitboxes.get(track.template.toLowerCase()) : undefined
+      if (hitbox && !view.hitbox) {
+        view.hitbox = new HitboxModel(hitbox, TESTED_COLOR, PARTS_COLOR, 0.5)
+        this.scene.add(view.hitbox.hull, view.hitbox.parts)
+      }
+      if (view.hitbox) {
+        for (const part of [view.hitbox.hull, view.hitbox.parts]) {
+          part.visible = !!hitbox
+          part.position.copy(_pose.position)
+          part.quaternion.copy(_pose.quaternion)
+        }
+      }
+    }
+    for (const [track, view] of this.vehicles) if (!seen.has(track)) this.removeVehicle(track, view)
+  }
+
+  private updateTrail(trail: Ribbon, track: VehicleTrack, i: number, tick: number) {
+    let count = 0
+    const from = Math.max(track.ticks[0], tick - TRAIL_TICKS)
+    const step = Math.max((tick - from) / (TRAIL_POINTS - 1), 1)
+    // Backwards from now while the flight is unbroken, on ticks that do not move with the view
+    let index = i
+    for (let t = tick; t >= from && count < TRAIL_POINTS; t -= step) {
+      while (index > 0 && track.ticks[index] > t) index--
+      if (track.ticks[index] > t || t - track.ticks[index] > 4) break
+      this.world.pose(track, index, t, _pose2)
+      if (count && _pose2.position.distanceTo(_points[count - 1]) > 20 * step) break
+      _points[count++].copy(_pose2.position)
+    }
+    trail.setPoints(_points.slice(0, count).reverse())
+  }
+
+  private addVehicle(track: VehicleTrack, models: Models): VehicleView {
+    const color = teamColor(track.team[0])
+    const attack = isAttackHeli(track.template)
+    const heli = attack ? models.heli(track.template.toLowerCase()) : null
+    const box = heli ? null : new Mesh(new BoxGeometry(2.6, 1.9, 5.2), new MeshLambertMaterial({ color: new Color('#8b8b7a').lerp(new Color(color), 0.4) }))
+    this.scene.add(heli?.group ?? box!)
+    const trail = attack ? new Ribbon(color, TRAIL_POINTS, { width: 3, opacity: 0.75, fade: 1 }) : null
+    const aim = attack ? new Ribbon(color, 3, { width: 1.6, opacity: 0.65, fade: 1 }) : null
+    for (const r of [trail, aim]) if (r) this.scene.add(r.mesh)
+    const view: VehicleView = { track, heli, box, trail, aim, hitbox: null, plate: attack ? this.addPlate(color) : null, highlight: false, health: 1 }
+    this.vehicles.set(track, view)
+    return view
+  }
+
+  private removeVehicle(track: VehicleTrack, view: VehicleView) {
+    if (view.heli) {
+      view.heli.group.removeFromParent()
+      view.heli.dispose()
+    }
+    if (view.box) {
+      view.box.removeFromParent()
+      disposeTree(view.box)
+    }
+    view.trail?.dispose()
+    view.aim?.dispose()
+    if (view.hitbox) {
+      for (const part of [view.hitbox.hull, view.hitbox.parts]) {
+        part.removeFromParent()
+        disposeTree(part)
+      }
+    }
+    view.plate?.root.remove()
+    this.vehicles.delete(track)
+  }
+
+  private updateSoldiers(tick: number) {
+    const seen = new Set<number>()
+    for (const id of this.world.playerIds) {
+      const p = this.world.playerAt(id, tick)
+      if (!p || p.life === 0 || p.seated) continue
+      seen.add(id)
+      let mesh = this.soldiers.get(id)
+      if (!mesh) {
+        mesh = new Mesh(this.soldierGeometry, new MeshLambertMaterial({ color: teamColor(p.team) }))
+        this.soldiers.set(id, mesh)
+        this.scene.add(mesh)
+      }
+      ;(mesh.material as MeshLambertMaterial).color.set(teamColor(p.team))
+      this.world.pose(p.track, p.i, tick, _pose)
+      mesh.position.copy(_pose.position)
+      mesh.position.y += 0.9
+      mesh.visible = !(this.frame.position.distanceTo(mesh.position) < 1.5)
+    }
+    for (const [id, mesh] of this.soldiers) {
+      if (seen.has(id)) continue
+      mesh.removeFromParent()
+      ;(mesh.material as MeshBasicMaterial).dispose()
+      this.soldiers.delete(id)
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // Name plates: DOM over the canvas, so the text stays sharp at any resolution
+
+  private addPlate(color: string): Plate {
+    const root = document.createElement('div')
+    root.className = 'replay-plate'
+    root.style.setProperty('--team', color)
+    root.style.display = 'none'
+    const name = root.appendChild(document.createElement('div'))
+    const track = root.appendChild(document.createElement('div'))
+    track.className = 'replay-plate-bar'
+    const bar = track.appendChild(document.createElement('div'))
+    this.plates.appendChild(root)
+    return { root, name, bar, text: '', width: -1, shown: false }
+  }
+
+  private updatePlates(tick: number) {
+    const width = this.container.clientWidth
+    const height = this.container.clientHeight
+    for (const { track, plate, heli } of this.vehicles.values()) {
+      if (!plate || !heli) continue
+      let shown = this.settings.plates && this.frame.inside?.root !== track.id && !this.frame.tv
+      if (shown) {
+        _v.copy(heli.group.position)
+        const distance = _v.distanceTo(this.camera.position)
+        _v.y += 4.6
+        _v.project(this.camera)
+        shown = _v.z < 1 && Math.abs(_v.x) < 1.05 && Math.abs(_v.y) < 1.05 && distance > 9
+        if (shown) {
+          const crew = this.world.crewOf(track.id, tick)
+          const text = crew.map((p) => shortName(this.world.nameOf(p.id, tick))).join(' · ')
+          if (text !== plate.text) plate.name.textContent = plate.text = text
+          const i = Math.max(Math.min(Math.floor(tick - track.ticks[0]), track.ticks.length - 1), 0)
+          const health = this.world.vehicleAt(track.id, tick)?.i ?? i
+          const percent = Math.round(track.health[health] * 100)
+          if (percent !== plate.width) plate.bar.style.width = `${(plate.width = percent)}%`
+          plate.root.style.transform = `translate(-50%,-100%) translate(${((_v.x + 1) / 2) * width}px,${((1 - _v.y) / 2) * height - 6}px)`
+          shown = crew.length > 0
+        }
+      }
+      if (shown !== plate.shown) plate.root.style.display = (plate.shown = shown) ? '' : 'none'
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // HUD
+
+  private readonly crewCache: [HudCrew | null, HudCrew | null] = [null, null]
+
+  private hudCrew(index: 0 | 1, tick: number, score: [number, number], team: number): HudCrew {
+    const { world, match, replay } = this
+    const crew = match.crews[index]
+    const at = world.crewVehicle(index, tick)
+    const ids = world.memberIds(index, tick)
+    const members = ids.map((id) => world.playerAt(id, tick))
+    const alive = members.some((p) => p?.life === 1)
+    let tv = 1
+    let tvFlying = false
+    let tvShots = 0
+    const roundStart = match.rounds[roundIndexAt(match, tick)]?.start ?? replay.startTick
+    for (const l of match.launches) {
+      if (l.start > tick) break
+      if (l.kind !== 'tv' || l.crew !== index) continue
+      if (l.start >= roundStart) tvShots++
+      tv = Math.min((tick - l.start) / TV_RELOAD_TICKS, 1)
+      tvFlying = tick <= l.end
+    }
+    let damage = 0
+    let damageAge = Infinity
+    for (let i = replay.events.length - 1; i >= 0; i--) {
+      const e = replay.events[i]
+      if (e.t > tick) continue
+      if (e.t < tick - 2.5 * TICK_RATE) break
+      if (e.k !== 'damage' || !ids.includes(e.victim)) continue
+      damage += damageTaken(e, replay)
+      damageAge = Math.min(damageAge, (tick - e.t) / TICK_RATE)
+    }
+    const last = this.crewCache[index]
+    const current: HudCrew = {
+      name: crew.name,
+      team: members.find((p) => p?.team)?.team ?? team,
+      score: score[index],
+      alive,
+      health: at ? at.track.health[at.i] : alive ? (last?.health ?? 1) : 0,
+      template: at?.track.template ?? last?.template ?? '',
+      players: crew.members.map((m, i) => ({ id: ids[i], name: m.name, country: m.country, seat: members[i]?.seated ? members[i]!.seat : m.seat, alive: (members[i]?.life ?? 0) === 1, ping: members[i]?.ping ?? 0 })),
+      tv: Math.round(tv * 50) / 50,
+      tvFlying,
+      tvShots,
+      damage: damage > 0 ? { amount: Math.round(damage), age: Math.round(damageAge * 4) / 4 } : null,
+      speed: at ? Math.round(world.speedOf(at.track, at.i) * 3.6) : 0,
+      altitude: at ? Math.round(at.track.pos[at.i * 3 + 1] - (this.arena?.seaLevel ?? 141.4)) : 0,
+    }
+    this.crewCache[index] = current
+    return current
+  }
+
+  private publish(tick: number) {
+    const { match, replay, world, clock } = this
+    const round = roundIndexAt(match, tick)
+    const info = match.rounds[round]
+    const score = scoreAt(match, tick)
+    const teams = info?.teams ?? [2, 1]
+    const crews: [HudCrew, HudCrew] = [this.hudCrew(0, tick, score, teams[0]), this.hudCrew(1, tick, score, teams[1])]
+
+    const kills: number[] = []
+    match.kills.forEach((k, i) => {
+      if (k.t <= tick && k.t > tick - 7 * TICK_RATE) kills.push(i)
+    })
+    const chat = replay.events.flatMap((e) => (e.k === 'chat' && e.t <= tick && e.t > tick - 9 * TICK_RATE ? [{ t: e.t, name: e.name, text: e.text, team: world.playerAt(e.player, e.t)?.team ?? 0 }] : [])).slice(-5)
+
+    const ended = match.rounds.findLast((r) => !r.open && r.end <= tick && tick < r.end + 5 * TICK_RATE)
+    const banner = ended ? { round: ended.index, winner: ended.winner, weapon: match.kills.findLast((k) => k.round === ended.index)?.weapon ?? '' } : null
+
+    const id = this.observedId
+    const at = id >= 0 ? world.playerPose(id, tick, _pose) : null
+    let observed: HudObserved = null
+    if (at) {
+      forwardOf(_pose.quaternion, _v)
+      observed = {
+        id,
+        name: world.nameOf(id, tick),
+        crew: match.crews[0].members.some((m) => m.ids.includes(id)) ? 0 : match.crews[1].members.some((m) => m.ids.includes(id)) ? 1 : null,
+        speed: Math.round(world.speedOf(at.vehicle ?? at.player.track, at.i) * 3.6),
+        altitude: Math.round(_pose.position.y - (this.arena?.seaLevel ?? 141.4)),
+        heading: Math.round(((Math.atan2(_v.x, -_v.z) * 180) / Math.PI + 360) % 360),
+        view: this.frame.label,
+        ping: at.player.ping,
+        lag: at.player.lag,
+        seated: at.player.seated,
+      }
+    }
+    const one = world.crewVehicle(0, tick)
+    const two = world.crewVehicle(1, tick)
+    let range = null
+    if (one && two) {
+      const distance = world.pose(one.track, one.i, tick, _pose).position.distanceTo(world.pose(two.track, two.i, tick, _pose2).position)
+      range = { distance: Math.round(distance), seconds: Math.round(this.flightSeconds(distance) * 10) / 10 }
+    }
+
+    this.hud.set({
+      ...initialHud,
+      ready: true,
+      tick: Math.floor(tick),
+      playing: clock.playing,
+      speed: clock.speed,
+      effectiveSpeed: clock.effectiveSpeed,
+      replaying: clock.replaying,
+      loop: clock.loop ? { ...clock.loop } : null,
+      loopStart: this.loopStart,
+      round,
+      roundClock: info ? Math.min(tick, info.end) - info.start : 0,
+      live: !!info && tick <= info.end,
+      crews,
+      kills,
+      chat,
+      banner,
+      camera: this.mode,
+      shot: this.shownMode,
+      cameraLabel: this.frame.label,
+      tv: this.frame.tv,
+      observed,
+      range,
+      launch: this.launch?.index ?? null,
+      fps: Math.round(1000 / Math.max(this.averageFrameMs, 1)),
+    })
+  }
+
+  /** How long a TV missile flies for a distance: from this match's own flights, or a typical speed-up */
+  private flightSeconds(distance: number) {
+    this.profile ??= this.flightProfile()
+    const { profile } = this
+    for (let i = 1; i < profile.length; i++) {
+      if (profile[i] >= distance) return (i - 1 + (distance - profile[i - 1]) / Math.max(profile[i] - profile[i - 1], 1e-3)) / TICK_RATE
+    }
+    const last = profile.length - 1
+    const speed = Math.max(profile[last] - profile[last - 1], 0.5)
+    return (last + (distance - profile[last]) / speed) / TICK_RATE
+  }
+
+  private profile: number[] | null = null
+
+  private flightProfile() {
+    let longest: { pos: Float32Array; ticks: Int32Array } | null = null
+    for (const l of this.match.launches) if (l.kind === 'tv' && l.track && l.track.ticks.length > (longest?.ticks.length ?? 20)) longest = l.track
+    if (!longest) return Array.from({ length: 150 }, (_, i) => (i < 60 ? i * i * 0.027 : 97 + (i - 60) * 3.3))
+    const out = [0]
+    for (let i = 1; i < longest.ticks.length; i++) {
+      const p = longest.pos
+      const step = Math.hypot(p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2], p[i * 3 + 2] - p[i * 3 - 1])
+      out.push(out[i - 1] + step)
+    }
+    return out
+  }
+
+  private resize() {
+    const width = this.container.clientWidth
+    const height = this.container.clientHeight
+    if (!width || !height) return
+    this.renderer.setSize(width, height)
+    setRibbonResolution(width, height)
+    this.camera.aspect = width / height
+    this.camera.updateProjectionMatrix()
+  }
+
+  dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    cancelAnimationFrame(this.frameHandle)
+    document.removeEventListener('visibilitychange', this.onVisibility)
+    this.resizeObserver.disconnect()
+    this.orbit.dispose()
+    this.spectator.dispose()
+    this.selectLaunch(null)
+    for (const [track, view] of [...this.vehicles]) this.removeVehicle(track, view)
+    for (const mesh of this.soldiers.values()) (mesh.material as MeshLambertMaterial).dispose()
+    this.soldierGeometry.dispose()
+    this.effects?.dispose()
+    this.arena?.dispose()
+    this.models?.dispose()
+    this.scene.environment?.dispose()
+    this.renderer.dispose()
+    this.renderer.forceContextLoss()
+    this.renderer.domElement.remove()
+    this.plates.remove()
+    this.onFrame.clear()
+  }
+}
+
+const _aim = makePose()

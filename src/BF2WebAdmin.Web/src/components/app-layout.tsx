@@ -1,7 +1,7 @@
 import { HubConnectionState } from '@microsoft/signalr'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useMatches, useNavigate } from '@tanstack/react-router'
-import { ChevronDown, ChevronRight, CircleUser, Info, LayoutDashboard, LogOut, Plus, Settings2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, CircleUser, Clapperboard, Info, LayoutDashboard, LogOut, Plus, Settings2 } from 'lucide-react'
 import { Fragment, useEffect } from 'react'
 import { api } from '@/api/client'
 import { startHub, stopHub, useHubState } from '@/api/hub'
@@ -29,7 +29,7 @@ import { groupServers, useServerListUpdates, useServers } from '@/hooks/use-serv
 import { decodeServerId, encodeServerId } from '@/lib/server-id'
 import { serverTabs } from '@/lib/server-tabs'
 import { cn } from '@/lib/utils'
-import { aboutRoute, meQuery, serverAddRoute, serverGroupRoute, serverRoute } from '@/router'
+import { aboutRoute, meQuery, replaysRoute, serverAddRoute, serverGroupRoute, serverRoute } from '@/router'
 
 const hubRetryMs = 5000
 
@@ -153,6 +153,7 @@ function PageTrail() {
   const crumbs: Crumb[] = [{ label: 'Servers', link: (props) => <Link to="/" {...props} /> }]
   let title = 'Servers'
   if (ids.has(serverAddRoute.id)) crumbs.push({ label: (title = 'Add server') })
+  if (ids.has(replaysRoute.id)) crumbs.push({ label: (title = 'Replays') })
   if (ids.has(aboutRoute.id)) crumbs.push({ label: (title = 'About WebAdmin') })
   if (ids.has(serverGroupRoute.id) && params?.serverGroup) crumbs.push({ label: (title = `Group ${params.serverGroup}`) })
   if (ids.has(serverRoute.id) && params?.serverId) {
@@ -206,6 +207,12 @@ function AppSidebar() {
               <SidebarMenuButton className={activeLink} render={<Link to="/" activeOptions={{ exact: true }} />}>
                 <LayoutDashboard />
                 Servers
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton className={activeLink} render={<Link to="/replays" />}>
+                <Clapperboard />
+                Replays
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>

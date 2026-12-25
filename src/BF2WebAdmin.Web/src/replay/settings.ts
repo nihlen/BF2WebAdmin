@@ -1,0 +1,81 @@
+import { useSyncExternalStore } from 'react'
+
+// The viewer's own preferences, kept in this browser.
+
+export type Settings = {
+  quality: 'low' | 'high'
+  fov: number
+  sensitivity: number
+  /** On the helicopters: names and health, silhouettes through the terrain, trails, aim lines, hitboxes */
+  plates: boolean
+  xray: boolean
+  trails: boolean
+  aimLines: boolean
+  hitboxes: boolean
+  /** Tracers, smoke, missile exhausts and explosions */
+  effects: boolean
+  minimap: boolean
+  chat: boolean
+  killFeed: boolean
+  crewPanels: boolean
+  /** The distance between the crews and the TV missile's flight time over it */
+  range: boolean
+  /** Black and white TV pictures */
+  tvFilter: boolean
+  skipDead: boolean
+  autoSlow: boolean
+}
+
+const defaults: Settings = {
+  quality: 'high',
+  fov: 50,
+  sensitivity: 1,
+  plates: true,
+  xray: true,
+  trails: true,
+  aimLines: false,
+  hitboxes: false,
+  effects: true,
+  minimap: true,
+  chat: true,
+  killFeed: true,
+  crewPanels: true,
+  range: true,
+  tvFilter: true,
+  skipDead: true,
+  autoSlow: false,
+}
+
+const key = 'replay.settings'
+
+function load(): Settings {
+  try {
+    return { ...defaults, ...(JSON.parse(localStorage.getItem(key) ?? '{}') as Partial<Settings>) }
+  } catch {
+    return defaults
+  }
+}
+
+let current = load()
+const listeners = new Set<() => void>()
+
+export const getSettings = () => current
+
+export function updateSettings(change: Partial<Settings>) {
+  current = { ...current, ...change }
+  try {
+    localStorage.setItem(key, JSON.stringify(current))
+  } catch {
+    // Storage can be blocked: the settings then last for this page
+  }
+  for (const listener of listeners) listener()
+}
+
+export function subscribeSettings(listener: () => void) {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+export const useSettings = () => useSyncExternalStore(subscribeSettings, getSettings)

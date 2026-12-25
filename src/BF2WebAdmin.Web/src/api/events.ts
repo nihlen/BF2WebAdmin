@@ -74,6 +74,9 @@ export type HubEvents = {
   // The map builder's items or resync queue changed (MapBuilder in src/BF2WebAdmin.Server/Builder/MapBuilder.cs); the
   // type is in the OpenAPI document
   BuilderEvent: BuilderState
+  // A match recording started, stopped or was armed (docs/replays.md): the server's id. The new state is a second
+  // argument, which useHubEvent leaves out: ask for it again
+  RecordingEvent: string
 
   // Sent to the clients with the 3D viewer open on the server (SubscribeViewer)
   ViewerFrame: ViewerFrame

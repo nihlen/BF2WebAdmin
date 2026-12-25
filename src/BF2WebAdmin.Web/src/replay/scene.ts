@@ -79,6 +79,8 @@ export class ReplayScene {
   readonly clock: PlaybackClock
   readonly hud = new HudStore()
   readonly shots: Shot[]
+  /** The graphics driver took the picture away (a phone short of memory, a driver restart) */
+  onLost: () => void = () => {}
   /** Called on every rendered frame with the tick shown */
   readonly onFrame = new Set<(tick: number) => void>()
 
@@ -145,6 +147,7 @@ export class ReplayScene {
     this.renderer.toneMappingExposure = 1.05
     this.renderer.domElement.style.cssText = 'display:block;touch-action:none;outline:none'
     container.appendChild(this.renderer.domElement)
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost)
     this.plates = document.createElement('div')
     this.plates.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none'
     container.appendChild(this.plates)
@@ -441,6 +444,12 @@ export class ReplayScene {
 
   // -------------------------------------------------------------------------------------------------------------------
   // Frame
+
+  private onContextLost = () => {
+    if (this.disposed) return
+    cancelAnimationFrame(this.frameHandle)
+    this.onLost()
+  }
 
   private onVisibility = () => {
     this.hidden = document.hidden
@@ -870,7 +879,8 @@ export class ReplayScene {
       tv: Math.round(tv * 50) / 50,
       tvFlying,
       tvShots,
-      damage: damage > 0 ? { amount: Math.round(damage), age: Math.round(damageAge * 4) / 4 } : null,
+      // Not on the new helicopter of a crew that was just shot down
+      damage: damage > 0 && !(alive && at && at.track.health[at.i] > 0.999) ? { amount: Math.round(damage), age: Math.round(damageAge * 4) / 4 } : null,
       speed: at ? Math.round(world.speedOf(at.track, at.i) * 3.6) : 0,
       altitude: at ? Math.round(at.track.pos[at.i * 3 + 1] - (this.arena?.seaLevel ?? 141.4)) : 0,
     }
@@ -1005,6 +1015,8 @@ export class ReplayScene {
     this.resizeObserver.disconnect()
     this.orbit.dispose()
     this.renderer.domElement.removeEventListener('wheel', this.onFlyWheel)
+    // A canvas with this listener outlives its lost context, and the whole scene with it
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost)
     this.spectator.dispose()
     this.selectLaunch(null)
     for (const [track, view] of [...this.vehicles]) this.removeVehicle(track, view)

@@ -44,6 +44,7 @@ function Player({ id }: { id: string }) {
       const replay = await openReplay(id, abort.signal, (share) => setLoading((l) => ({ ...l, replay: share })))
       if (abort.signal.aborted || !container.current) return
       created = new ReplayScene(container.current, replay, getSettings())
+      created.onLost = () => setError(new Error('The graphics card stopped drawing. Reload the page to go on, with Low quality if it happens again.'))
       const { crews } = created.match
       setLoading((l) => ({ ...l, title: `${crews[0].name} vs ${crews[1].name}, ${mapTitle(replay.head.map)}` }))
       restoreFromUrl(created)

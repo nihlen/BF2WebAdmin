@@ -78,6 +78,8 @@ const parts = {
     }
     check('camera keys', Object.keys(camera).length === 0, JSON.stringify(camera))
     const tick = () => scene(page, (r) => Math.round(r.clock.tick))
+    // From a whole tick: playing stops between two
+    await page.keyboard.press('Period')
     const a = await tick()
     await page.keyboard.press('Period')
     const b = await tick()
@@ -129,18 +131,18 @@ const parts = {
     const page = await open({ width: 1366, height: 768 })
     await page.goto(`${args.base}/replays?mock`)
     const heap = []
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 8; i++) {
       await page.getByRole('link', { name: /^Play/ }).first().click()
       await ready(page)
       await page.waitForTimeout(300)
-      await page.evaluate(() => { window.__old = new WeakRef(window.__replay); window.__info = window.__replay.info })
+      await page.evaluate(() => { (window.__old ??= []).push(new WeakRef(window.__replay)); window.__info = window.__replay.info })
       await page.getByRole('button', { name: 'Back to the replays' }).click()
       await page.getByRole('link', { name: /^Play/ }).first().waitFor()
       const cdp = await page.context().newCDPSession(page)
       await cdp.send('HeapProfiler.collectGarbage')
-      heap.push(await page.evaluate(() => ({ mb: Math.round(performance.memory.usedJSHeapSize / 1e6), geometries: window.__info.memory.geometries, textures: window.__info.memory.textures, canvases: document.querySelectorAll('canvas').length })))
+      heap.push(await page.evaluate(() => ({ mb: Math.round(performance.memory.usedJSHeapSize / 1e6), geometries: window.__info.memory.geometries, textures: window.__info.memory.textures, canvases: document.querySelectorAll('canvas').length, scenes: window.__old.filter((s) => s.deref()).length })))
     }
-    check('nothing is left after leaving', heap[3].mb - heap[1].mb < 25, JSON.stringify(heap))
+    check('nothing is left after leaving', heap[7].scenes <= 2 && heap[7].mb - heap[3].mb < 15, heap.map((h) => `${h.mb} MB, ${h.scenes} scenes, ${h.geometries} geometries`).join('; '))
   },
 }
 await Promise.all(args.only.split(',').map((name) => parts[name]().catch((e) => check(name, false, e.message.slice(0, 400)))))

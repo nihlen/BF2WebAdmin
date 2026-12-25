@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { minimapUrl, viewerAssets } from '@/lib/static-assets'
+import { minimapUrl, smallMinimapUrl } from '@/lib/static-assets'
 import { teamColor } from '../colors'
 import { isAttackHeli } from '../match'
 import type { ReplayScene } from '../scene'
@@ -69,7 +69,7 @@ export function Minimap({ className }: { className?: string }) {
       image.onerror = null
       image.src = minimapUrl(map)
     }
-    image.src = `${viewerAssets()}/arena/${map}/minimap.webp`
+    image.src = smallMinimapUrl(map)
     const observer = new ResizeObserver(resize)
     observer.observe(canvas)
     resize()

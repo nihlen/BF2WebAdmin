@@ -34,5 +34,8 @@ export async function loadStaticAssets() {
 /** The minimap image of a map */
 export const minimapUrl = (map: string) => `${current.minimapBaseUrl}/${map.toLowerCase()}.png`
 
+/** The same image, a fifteenth of the size, of a map that has an arena (tools/arena-map); others have none */
+export const smallMinimapUrl = (map: string) => `${viewerAssets()}/arena/${map.toLowerCase()}/minimap.webp`
+
 /** The folder with maps/, models/ and templates/ of the 3D viewer and the map builder */
 export const viewerAssets = () => current.viewerBaseUrl

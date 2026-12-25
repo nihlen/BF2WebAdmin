@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton'
 import { useServers } from '@/hooks/use-servers'
 import { formatDayTime, formatFull } from '@/lib/format'
-import { minimapUrl } from '@/lib/static-assets'
+import { minimapUrl, smallMinimapUrl } from '@/lib/static-assets'
 import { cn } from '@/lib/utils'
 import { LOCAL_ID, replayFileUrl, type ReplayFilter, replaysQuery, setLocalReplay, useDeleteReplay } from '@/replay/api'
 import { formatBytes, formatTicks, mapTitle } from '@/replay/format-text'
@@ -149,7 +149,17 @@ function ReplayRow({ replay }: { replay: ReplaySummary }) {
   return (
     <li className="group relative flex items-center gap-4 px-3 py-2.5 hover:bg-muted/50 max-md:flex-wrap max-md:gap-x-3 max-md:gap-y-2">
       <span className="relative h-14 w-24 shrink-0 overflow-hidden rounded-md bg-muted max-md:h-12 max-md:w-16">
-        <img src={minimapUrl(replay.map)} alt="" loading="lazy" className="absolute inset-0 size-full scale-[1.7] object-cover opacity-70" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
+        <img
+          src={smallMinimapUrl(replay.map)}
+          alt=""
+          loading="lazy"
+          className="absolute inset-0 size-full scale-[1.7] object-cover opacity-70"
+          onError={({ currentTarget: image }) => {
+            const large = minimapUrl(replay.map)
+            if (image.src.endsWith('.webp')) image.src = large
+            else image.style.visibility = 'hidden'
+          }}
+        />
         <Play className="absolute inset-0 m-auto size-5 fill-white text-white opacity-0 transition-opacity group-hover:opacity-100" />
       </span>
       <Link to="/replays/$replayId" params={{ replayId: replay.id }} aria-label={`Play ${names}, ${mapTitle(replay.map)}`} className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset max-md:min-w-[230px] md:max-w-xl">

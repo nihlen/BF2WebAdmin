@@ -44,6 +44,9 @@ look like a file to the server's fallback route.
 | In `src/replay/` | What |
 |---|---|
 | `match.ts`, `stats.ts`, `director.ts` | What a recording says, computed once when it opens: crews (followed when the teams swap), rounds, kills, what became of every missile; the statistics; the auto-director's shot list |
+| `hull.ts` | How near a TV missile came to the hull, in metres: from its steps to the triangles of the hitbox mesh, where the server tested it (blue) and where it was (red). Measured while loading, in slices; without a mesh (the Havoc) the distances are from the centre, and the texts say so |
+| `url-state.ts` | A link to a moment: `?tick=` (exact, from the start), `player`, `cam`, `shot`, `paused`. Older links with `?t=` (seconds) still open |
+| `format-json.ts`, `format-error.ts` | The types of a file's JSON parts, checked when it is read: a damaged or made-up file is a `ReplayFormatError`, not an exception while drawing. The limits of a segment are in `format.ts` |
 | `clock.ts`, `track.ts`, `world.ts` | The tick shown (speed, loop, dead time, instant replay) and the world at a tick, blended between the samples |
 | `scene.ts` | The engine: it runs its own frame loop outside React and publishes the HUD's state about 12 times a second (`hud-store.ts`) |
 | `cameras.ts` | A rig per camera, from the replay at a tick; they stay in front of walls and pick a side with a clear view |

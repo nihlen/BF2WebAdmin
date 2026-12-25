@@ -73,7 +73,7 @@ const compass = (heading: number) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'
 
 function Reading({ value, unit, wide }: { value: number; unit: string; wide?: boolean }) {
   return (
-    <span className={`flex flex-col items-center justify-center border-l border-white/8 px-2 py-1 ${wide ? 'w-[92px] max-sm:hidden' : 'w-[62px]'}`}>
+    <span className={`replay-tall flex flex-col items-center justify-center border-l border-white/8 px-2 py-1 ${wide ? 'w-[92px] max-sm:hidden' : 'w-[62px]'}`}>
       <span className="text-[16px] leading-tight font-semibold">{value}</span>
       <span className="text-[11px] leading-tight whitespace-nowrap text-[var(--dim)]">{unit}</span>
     </span>

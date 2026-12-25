@@ -10,6 +10,7 @@ import {
   PerspectiveCamera,
   PMREMGenerator,
   Quaternion,
+  Raycaster,
   Scene,
   Vector3,
   WebGLRenderer,
@@ -67,6 +68,7 @@ const _pose = makePose()
 const _pose2 = makePose()
 const _v = new Vector3()
 const _q = new Quaternion()
+const _ray = new Vector3()
 const _points = Array.from({ length: TRAIL_POINTS }, () => new Vector3())
 
 export class ReplayScene {
@@ -217,6 +219,18 @@ export class ReplayScene {
 
   heightAt(x: number, z: number) {
     return this.arena?.heightAt(x, z) ?? 0
+  }
+
+  private readonly raycaster = new Raycaster()
+
+  private readonly blockedAt = (from: Vector3, to: Vector3) => {
+    const { arena, raycaster } = this
+    if (!arena) return Infinity
+    raycaster.near = 0
+    raycaster.far = from.distanceTo(to)
+    raycaster.set(from, _ray.copy(to).sub(from).normalize())
+    // From the helicopter outwards, so that walls are met from their front
+    return raycaster.intersectObjects([...arena.objects, ...arena.ground], true)[0]?.distance ?? Infinity
   }
 
   // -------------------------------------------------------------------------------------------------------------------
@@ -488,7 +502,7 @@ export class ReplayScene {
   private context(dt: number, jumped: boolean): RigContext {
     return {
       world: this.world, tick: this.clock.tick, dt, jumped, width: this.container.clientWidth, height: this.container.clientHeight, fov: this.settings.fov,
-      seaLevel: this.arena?.seaLevel ?? 141.4, heightAt: (x, z) => this.heightAt(x, z), user: this.orbit,
+      seaLevel: this.arena?.seaLevel ?? 141.4, heightAt: (x, z) => this.heightAt(x, z), blockedAt: this.blockedAt, user: this.orbit,
     }
   }
 

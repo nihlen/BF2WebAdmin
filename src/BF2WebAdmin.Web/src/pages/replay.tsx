@@ -359,7 +359,7 @@ function Hud({ id }: { id: string }) {
             {settings.minimap && <Minimap className="pointer-events-auto replay-minimap cursor-pointer rounded-md ring-1 ring-white/12" />}
           </div>
 
-          <div className="absolute top-3 right-3 flex max-w-[46vw] flex-col items-end gap-2 max-sm:top-[74px]">{settings.killFeed && <KillFeed />}</div>
+          <div className="absolute top-3 right-3 flex max-w-[46vw] flex-col items-end gap-2 max-[1500px]:top-14 max-sm:top-[74px]">{settings.killFeed && <KillFeed />}</div>
 
           <div className="mt-auto" />
           <div className="relative flex items-end justify-between gap-3 px-3 pb-2">
@@ -388,7 +388,7 @@ function Hud({ id }: { id: string }) {
           </div>
 
           {(panel === 'missiles' || panel === 'view') && (
-            <div data-replay-panel className="absolute top-14 right-3 bottom-[270px] flex flex-col items-end max-sm:inset-x-2 max-sm:top-[72px] max-sm:bottom-[190px]">
+            <div data-replay-panel className="absolute top-14 right-3 bottom-[270px] max-[1500px]:top-24 flex flex-col items-end max-sm:inset-x-2 max-sm:top-[72px] max-sm:bottom-[190px]">
               {panel === 'missiles' ? <MissilePanel onClose={close} /> : <ViewPanel onClose={close} />}
             </div>
           )}

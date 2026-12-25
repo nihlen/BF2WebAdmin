@@ -90,14 +90,14 @@ export function ReplaysPage() {
 
       <div className="flex flex-wrap gap-2">
         <Select items={serverItems} value={filter.serverId ?? all} onValueChange={(v) => setFilter((f) => ({ ...f, serverId: v && v !== all ? v : undefined }))}>
-          <SelectTrigger className="w-52" aria-label="Server"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="w-52 max-sm:w-full" aria-label="Server"><SelectValue /></SelectTrigger>
           <SelectContent>{serverItems.map((i) => <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>)}</SelectContent>
         </Select>
         <Select items={mapItems} value={filter.map ?? all} onValueChange={(v) => setFilter((f) => ({ ...f, map: v && v !== all ? v : undefined }))}>
-          <SelectTrigger className="w-44" aria-label="Map"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="w-44 max-sm:w-[calc(50%-4px)]" aria-label="Map"><SelectValue /></SelectTrigger>
           <SelectContent>{mapItems.map((i) => <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>)}</SelectContent>
         </Select>
-        <Input className="w-48" type="search" placeholder="Player" aria-label="Player" value={player} onChange={(e) => setPlayer(e.target.value)} />
+        <Input className="w-48 max-sm:w-[calc(50%-4px)]" type="search" placeholder="Player" aria-label="Player" value={player} onChange={(e) => setPlayer(e.target.value)} />
       </div>
 
       {replays.isPending ? (

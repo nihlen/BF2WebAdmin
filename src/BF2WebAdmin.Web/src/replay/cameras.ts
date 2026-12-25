@@ -51,6 +51,8 @@ export type RigContext = {
   fov: number
   seaLevel: number
   heightAt: (x: number, z: number) => number
+  /** Metres from a point towards another before the terrain or a building, Infinity when nothing is between */
+  blockedAt: (from: Vector3, to: Vector3) => number
   user: OrbitInput
 }
 
@@ -143,6 +145,12 @@ export class OrbitInput {
   }
 }
 
+const VERSUS_PITCH = 0.16
+/** Where the versus camera may start: the side of the line between the crews and the height, the first with both in sight */
+const VERSUS_VIEWS = [0.16, 0.34, 0.55, 0.85].flatMap((pitch) => [0, Math.PI, 0.84, Math.PI + 0.84].map((turn) => [turn, pitch] as const))
+/** And the camera at an impact, across the missile's path */
+const IMPACT_VIEWS = [0.24, 0.5, 0.9].flatMap((pitch) => [1.15, -1.15, 1.9, -1.9, 0.6, -0.6].map((yaw) => ({ yaw, pitch })))
+
 const yawOf = (direction: Vector3) => Math.atan2(-direction.x, -direction.z)
 
 /** The offset from a subject for a yaw (0: south of it, looking north) and a pitch above it */
@@ -188,6 +196,14 @@ export class Rigs {
   private topHeight = 0
   private topValid = false
   private povKey = ''
+  /** How much of its distance a following camera keeps, so that no wall is between it and the helicopter */
+  private pull = 1
+  private blockedFor = 0
+  private versusPitch = VERSUS_PITCH
+  private versusCheck = 0
+  private impactKey = -1
+  private impactView = { yaw: 1.15, pitch: 0.24 }
+  private flyByBlocked = false
   private readonly followDirection = new Vector3()
   private followValid = false
 
@@ -195,7 +211,23 @@ export class Rigs {
     this.chaseState.reset()
     this.missileState.reset()
     this.flyByState.reset()
-    this.headingValid = this.versusValid = this.topValid = this.followValid = false
+    this.headingValid = this.versusValid = this.topValid = this.followValid = this.flyByBlocked = false
+    this.pull = 1
+    this.blockedFor = 0
+    this.impactKey = -1
+  }
+
+  /** Moves the camera in front of a wall between it and its subject. A mast that passes for a moment does not count */
+  private pullIn(subject: Vector3, c: RigContext, position: Vector3) {
+    const distance = subject.distanceTo(position)
+    const at = c.blockedAt(subject, position)
+    const free = at < distance ? Math.max((at - 1) / distance, Math.min(7 / distance, 1)) : 1
+    this.blockedFor = free < 1 ? this.blockedFor + c.dt : 0
+    if (c.jumped) this.pull = free
+    else if (free < this.pull) {
+      if (this.blockedFor > 0.12) this.pull += (free - this.pull) * (1 - Math.exp(-c.dt * 12))
+    } else this.pull += (free - this.pull) * (1 - Math.exp(-c.dt * 1.6))
+    if (this.pull < 0.999) position.lerpVectors(subject, position, this.pull)
   }
 
   private fovDegrees(fov: number, c: RigContext) {
@@ -219,6 +251,7 @@ export class Rigs {
     w.copy(a.position).addScaledVector(UP, at.vehicle ? 2.2 : 1.4)
     out.position.copy(w).add(offsetAt(this.heading + c.user.yaw, 0.2 + c.user.pitch, size * c.user.zoom, v))
     this.keepAbove(out.position, c)
+    this.pullIn(w, c, out.position)
     // Looking past it, along its heading, leaves the sky ahead in the picture
     forwardOf(a.quaternion, v).setY(0)
     w.addScaledVector(v, 7 * Math.max(Math.cos(c.user.yaw), 0))
@@ -233,6 +266,7 @@ export class Rigs {
     const at = c.world.playerPose(player, c.tick, a)
     if (!at) return false
     this.around(a.position, at.vehicle ? 32 : 7, 0.28, 0.6, c, out)
+    this.pullIn(a.position, c, out.position)
     out.label = 'Orbit'
     return true
   }
@@ -253,6 +287,9 @@ export class Rigs {
     flyByCamera(this.flyByState, `${player}:${at.player.root}`, a.position, a.quaternion, w, Math.max(c.heightAt(x, z), c.seaLevel) + 2, this.pose, 1)
     out.position.copy(this.pose.position)
     out.quaternion.copy(this.pose.quaternion)
+    // The point it is seen from can be behind a building: then it is followed instead, for the whole shot
+    if (c.jumped) this.flyByBlocked = c.blockedAt(a.position, out.position) < out.position.distanceTo(a.position)
+    if (this.flyByBlocked) return this.chase(player, c, out)
     // A long lens as it goes away
     out.fov = MathUtils.clamp((Math.atan(16 / Math.max(out.position.distanceTo(a.position), 1)) * 2 * 180) / Math.PI, 14, c.fov)
     out.label = 'Fly-by'
@@ -302,7 +339,22 @@ export class Rigs {
       a.position.lerp(b.position, 0.5)
     }
     forwardOf(a.quaternion, v)
-    this.around(a.position, distance, 0.24, yawOf(v) + 1.15 + turn, c, out)
+    const across = yawOf(v)
+    if (this.impactKey !== launch.index) {
+      this.impactKey = launch.index
+      const centre = a.position.clone()
+      const eye = new Vector3()
+      let best = -1
+      for (const view of IMPACT_VIEWS) {
+        eye.copy(centre).add(offsetAt(across + view.yaw, view.pitch, distance, v))
+        const free = Math.min(c.blockedAt(centre, eye) / distance, 1) - (eye.y < c.heightAt(eye.x, eye.z) + 0.6 ? 0.5 : 0)
+        if (free <= best) continue
+        best = free
+        this.impactView = view
+        if (free >= 1) break
+      }
+    }
+    this.around(a.position, distance, this.impactView.pitch, across + this.impactView.yaw + turn, c, out)
     out.label = 'Impact'
     return true
   }
@@ -323,7 +375,30 @@ export class Rigs {
     const aspect = c.width / Math.max(c.height, 1)
     const half = Math.tan((c.fov * Math.PI) / 360) * Math.min(aspect, 1.9)
     const fresh = !this.versusValid || c.jumped
-    if (fresh) this.versusYaw = yaw
+    if (fresh) {
+      this.versusYaw = yaw
+      this.versusPitch = VERSUS_PITCH
+      let best = -1
+      for (const [turn, pitch] of VERSUS_VIEWS) {
+        const free = this.versusFree(c, centre, yaw + turn, pitch)
+        if (free <= best) continue
+        best = free
+        this.versusYaw = yaw + turn
+        this.versusPitch = pitch
+        if (free === 2) break
+      }
+      yaw = this.versusYaw
+    } else if ((this.versusCheck += c.dt) > 0.25) {
+      // Higher when something gets in between, down again when the usual height is free
+      const step = Math.min(this.versusCheck, 0.5)
+      this.versusCheck = 0
+      if (this.versusFree(c, centre, this.versusYaw, this.versusPitch) < 2) this.versusRise = 0.28
+      else if (this.versusPitch > VERSUS_PITCH && this.versusFree(c, centre, this.versusYaw, this.versusPitch - 0.18) === 2) this.versusRise = -0.1
+      else this.versusRise = 0
+      if (this.versusPitch + this.versusRise * step > 1.1) this.versusRise = 0
+    }
+    if (!fresh) this.versusPitch = MathUtils.clamp(this.versusPitch + this.versusRise * c.dt, VERSUS_PITCH, 1.1)
+    else this.versusRise = 0
     const distance = Math.max((separation * 0.62) / half, this.versusFit(c, centre, 0.62), 38)
     if (fresh) {
       this.versusDistance = distance
@@ -335,15 +410,26 @@ export class Rigs {
       this.versusCentre.lerp(centre, 1 - Math.exp(-c.dt * 3))
     }
     this.versusValid = true
-    this.around(this.versusCentre, this.versusDistance, 0.16, this.versusYaw, c, out)
+    this.around(this.versusCentre, this.versusDistance, this.versusPitch, this.versusYaw, c, out)
     out.label = 'Versus'
     return true
+  }
+
+  private versusRise = 0
+
+  /** How many of the two helicopters (in a and b) are in sight from a yaw and a pitch around centre */
+  private versusFree(c: RigContext, centre: Vector3, yaw: number, pitch: number) {
+    const tan = Math.tan((c.fov * Math.PI) / 360) * Math.min(c.width / Math.max(c.height, 1), 1.9)
+    const distance = Math.max((a.position.distanceTo(b.position) * 0.62) / tan, this.versusValid ? this.versusDistance : 0, 38) * c.user.zoom
+    const eye = offsetAt(yaw + c.user.yaw, MathUtils.clamp(pitch + c.user.pitch, -1.5, 1.5), distance, new Vector3()).add(centre)
+    this.keepAbove(eye, c, 0.6)
+    return [a, b].filter((p) => c.blockedAt(p.position, eye) >= p.position.distanceTo(eye)).length
   }
 
   /** The distance from centre at which both helicopters (in a and b) are within `share` of the picture's half width */
   private versusFit(c: RigContext, centre: Vector3, share: number) {
     const tan = Math.tan((c.fov * Math.PI) / 360)
-    const pitch = MathUtils.clamp(0.16 + c.user.pitch, -1.5, 1.5)
+    const pitch = MathUtils.clamp(this.versusPitch + c.user.pitch, -1.5, 1.5)
     const back = offsetAt(this.versusYaw + c.user.yaw, pitch, 1, new Vector3())
     const right = new Vector3().crossVectors(UP, back).normalize()
     const up = new Vector3().crossVectors(back, right)

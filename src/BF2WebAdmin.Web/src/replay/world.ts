@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three'
 import { rotToQuaternion } from '../viewer/coords.ts'
-import { type Match, isAttackHeli, playerById } from './match.ts'
+import { type CrewMember, isAttackHeli, type Match, memberId, playerById, playerKey, roundIndexAt } from './match.ts'
 import { MAX_GAP, presentAt, samplePosition, sampleRotation, sampleVelocity } from './track.ts'
 import type { AimTrack, PlayerTrack, ProjectileTrack, Replay, VehicleTrack } from './types.ts'
 
@@ -188,12 +188,21 @@ export class ReplayWorld {
     return playerById(this.replay, id, tick)?.name ?? `#${id}`
   }
 
-  /** The current ids of a crew's players at tick (an id can belong to a later player) */
+  /** The ids a crew's players have at tick, -1 for one who is not on the server */
   memberIds(crew: 0 | 1, tick: number) {
-    return this.match.crews[crew].members.map((m) => {
-      for (const p of this.replay.players) if (m.ids.includes(p.id) && p.name === m.name && tick >= p.from && tick <= p.to) return p.id
-      return m.ids[0] ?? -1
-    })
+    return this.match.crews[crew].members.map((m) => memberId(m, tick))
+  }
+
+  /** A crew as the HUD lists it: who plays the round, then who else is there. Someone who left only fills an empty place */
+  lineUp(crew: 0 | 1, tick: number): { member: CrewMember; id: number }[] {
+    const round = this.match.rounds[Math.max(roundIndexAt(this.match, tick), 0)]
+    const playing = new Set(round?.source.players.flatMap((p) => {
+      const player = playerById(this.replay, p.id, round.start)
+      return player ? [playerKey(player)] : []
+    }))
+    const rank = (x: { member: CrewMember; id: number }) => (x.id < 0 ? 2 : playing.has(x.member.key) ? 0 : 1)
+    const all = this.match.crews[crew].members.map((member) => ({ member, id: memberId(member, tick) })).sort((a, b) => rank(a) - rank(b))
+    return all.filter((x, i) => i < 2 || rank(x) === 0)
   }
 
   /** A crew's attack helicopter at tick: the one a member sits in */

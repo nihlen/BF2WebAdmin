@@ -15,7 +15,7 @@ import { minimapUrl } from '@/lib/static-assets'
 import { cn } from '@/lib/utils'
 import { LOCAL_ID, replayFileUrl, type ReplayFilter, replaysQuery, setLocalReplay, useDeleteReplay } from '@/replay/api'
 import { formatBytes, formatTicks, mapTitle } from '@/replay/format-text'
-import { shortName, summaryCrews } from '@/replay/match'
+import { scoreStart, shortName, summaryCrews } from '@/replay/match'
 import { type ReplaySummary, TICK_RATE } from '@/replay/types'
 
 const all = 'all'
@@ -132,7 +132,10 @@ function ReplayRow({ replay }: { replay: ReplaySummary }) {
   const remove = useDeleteReplay()
   const crews = summaryCrews(replay)
   const recording = !replay.endedAt
-  const names = `${crews[0].name} vs ${crews[1].name}`
+  // Without rounds nobody knows who played whom
+  const plain = !crews[0].players.length && !crews[1].players.length
+  const scoreFrom = scoreStart(replay.rounds)
+  const names = plain ? replay.players.map((p) => shortName(p.name)).join(', ') || 'Nobody' : `${crews[0].name} vs ${crews[1].name}`
   const side = (crew: (typeof crews)[number], className?: string) => (
     <span className={cn('flex min-w-0 items-center gap-2', className)}>
       <span className="h-8 w-1 shrink-0 rounded-sm" style={{ background: crew.team === 2 ? '#4c9dff' : '#ff5a52' }} />
@@ -150,11 +153,21 @@ function ReplayRow({ replay }: { replay: ReplaySummary }) {
         <Play className="absolute inset-0 m-auto size-5 fill-white text-white opacity-0 transition-opacity group-hover:opacity-100" />
       </span>
       <Link to="/replays/$replayId" params={{ replayId: replay.id }} aria-label={`Play ${names}, ${mapTitle(replay.map)}`} className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset max-md:min-w-[230px] md:max-w-xl">
-        {side(crews[0])}
-        <span className="text-lg font-semibold whitespace-nowrap tabular-nums">
-          {crews[0].score} : {crews[1].score}
-        </span>
-        {side(crews[1])}
+        {plain ? (
+          <span className="col-span-3 min-w-0">
+            <span className="line-clamp-2 font-medium" title={names}>{names}</span>
+            <span className="block text-xs text-muted-foreground">No rounds</span>
+          </span>
+        ) : (
+          <>
+            {side(crews[0])}
+            <span className="text-center text-lg leading-tight font-semibold whitespace-nowrap tabular-nums">
+              {crews[0].score} : {crews[1].score}
+              {scoreFrom > 0 && <span className="block text-[11px] font-normal text-muted-foreground">from round {scoreFrom}</span>}
+            </span>
+            {side(crews[1])}
+          </>
+        )}
       </Link>
       <span className="w-44 shrink-0 text-sm max-lg:w-36 max-md:w-auto max-md:flex-1">
         <span className="block font-medium">{mapTitle(replay.map)}</span>

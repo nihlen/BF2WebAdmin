@@ -22,6 +22,7 @@ export function Scoreboard() {
         </div>
         <Side crew={crews[1]} index={1} />
       </div>
+      {match.scoreFrom > 0 && <span className="mt-1 text-[11.5px] text-white/80 [text-shadow:0_1px_3px_#000]">Score since round {match.scoreFrom}</span>}
       {match.rounds.length > 1 && (
         <ol className="mt-1.5 flex w-full justify-center gap-1 px-2 max-sm:gap-0.5" aria-label="Rounds">
           {match.rounds.map((r) => {

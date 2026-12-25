@@ -1,4 +1,4 @@
-import type { Launch, Match } from './match.ts'
+import { type Launch, type Match, memberId } from './match.ts'
 import { TICK_RATE } from './types.ts'
 
 // The auto-director: a shot list for the whole match, planned from the events a recording already knows are coming. The
@@ -72,13 +72,14 @@ export function planShots(match: Match, start: number, end: number): Shot[] {
   const planned = taken.flat().map((x) => ({ ...x, from: Math.max(x.from, start), to: Math.min(x.to, end) })).filter((x) => x.to > x.from).sort((a, b) => a.from - b.from)
 
   const out: Shot[] = []
-  const players = match.crews.map((c) => c.members.map((m) => m.ids[0] ?? -1).filter((id) => id >= 0))
+  /** The first of a crew's players on the server then */
+  const playerOf = (crew: number, tick: number) => match.crews[crew].members.map((m) => memberId(m, tick)).find((id) => id >= 0)
   let turn = 0
   /** Whose view fills a gap: the shooter of the next launch, else the crews in turn */
   const nextPlayer = (tick: number) => {
     const next = match.launches.find((l) => l.kind === 'tv' && l.start > tick && l.start < tick + s(15) && l.crew !== null)
     const crew = next?.crew ?? turn % 2
-    return players[crew]?.[0] ?? players[1 - crew]?.[0] ?? -1
+    return playerOf(crew, tick) ?? playerOf(1 - crew, tick) ?? -1
   }
   const fill = (from: number, to: number) => {
     let at = from

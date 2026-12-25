@@ -29,8 +29,9 @@ import { planShots, type Shot, shotAt } from './director'
 import { Effects } from './effects'
 import { type HeliModel, loadModels, type Models } from './helis'
 import { plainText } from './format-text'
+import { type HullMesh, hullMesh, measureHulls } from './hull'
 import { type HudCrew, type HudObserved, HudStore, initialHud } from './hud-store'
-import { buildMatch, damageTaken, isAttackHeli, type Launch, launchKeyTick, type Match, roundIndexAt, scoreAt, shortName, TV_RELOAD_TICKS } from './match'
+import { buildMatch, crewIndexOf, damageTaken, isAttackHeli, type Launch, launchKeyTick, type Match, roundIndexAt, scoreAt, shortName, TV_RELOAD_TICKS } from './match'
 import { Ribbon, setRibbonResolution } from './ribbon'
 import type { Settings } from './settings'
 import { type Replay, TICK_RATE, type VehicleTrack } from './types'
@@ -78,7 +79,7 @@ export class ReplayScene {
   readonly world: ReplayWorld
   readonly clock: PlaybackClock
   readonly hud = new HudStore()
-  readonly shots: Shot[]
+  shots: Shot[]
   /** The graphics driver took the picture away (a phone short of memory, a driver restart) */
   onLost: () => void = () => {}
   /** Called on every rendered frame with the tick shown */
@@ -197,7 +198,10 @@ export class ReplayScene {
     this.arena = arena.value
     this.models = models.value
     this.hitboxes = await hitboxes
+    // The misses in metres from the hull, before anything shows or plans with them
+    await measureHulls(this.match.launches, this.replay, hullsOf(this.hitboxes))
     if (this.disposed) return
+    this.shots = planShots(this.match, this.replay.startTick, this.replay.endTick)
     this.arena.setQuality(this.settings.quality)
     // A map without models has no sky: the haze's colour
     if (this.scene.background === background && this.scene.fog) this.scene.background = this.scene.fog.color
@@ -231,6 +235,11 @@ export class ReplayScene {
     this.scene.environment = target.texture
     this.scene.environmentIntensity = 0.45
     generator.dispose()
+  }
+
+  /** Metres; where the arena has not loaded, the helicopter maps' */
+  get seaLevel() {
+    return this.arena?.seaLevel ?? 141.4
   }
 
   heightAt(x: number, z: number) {
@@ -521,7 +530,7 @@ export class ReplayScene {
   private context(dt: number, jumped: boolean): RigContext {
     return {
       world: this.world, tick: this.clock.tick, dt, jumped, width: this.container.clientWidth, height: this.container.clientHeight, fov: this.settings.fov,
-      seaLevel: this.arena?.seaLevel ?? 141.4, heightAt: (x, z) => this.heightAt(x, z), blockedAt: this.blockedAt, user: this.orbit,
+      seaLevel: this.seaLevel, heightAt: (x, z) => this.heightAt(x, z), blockedAt: this.blockedAt, user: this.orbit,
     }
   }
 
@@ -843,7 +852,8 @@ export class ReplayScene {
     const { world, match, replay } = this
     const crew = match.crews[index]
     const at = world.crewVehicle(index, tick)
-    const ids = world.memberIds(index, tick)
+    const lineUp = world.lineUp(index, tick)
+    const ids = world.memberIds(index, tick).filter((id) => id >= 0)
     const members = ids.map((id) => world.playerAt(id, tick))
     const alive = members.some((p) => p?.life === 1)
     let tv = 1
@@ -875,25 +885,28 @@ export class ReplayScene {
       alive,
       health: at ? at.track.health[at.i] : alive ? (last?.health ?? 1) : 0,
       template: at?.track.template ?? last?.template ?? '',
-      players: crew.members.map((m, i) => ({ id: ids[i], name: m.name, country: m.country, seat: members[i]?.seated ? members[i]!.seat : m.seat, alive: (members[i]?.life ?? 0) === 1, ping: m.bot ? null : (members[i]?.ping ?? 0), kills: this.killsOf(m.ids, tick) })),
+      players: lineUp.map(({ member: m, id }) => {
+        const p = id < 0 ? null : world.playerAt(id, tick)
+        return { id, name: id < 0 ? m.name : world.nameOf(id, tick), country: m.country, seat: p?.seated ? p.seat : m.seat, alive: p?.life === 1, ping: m.bot ? null : (p?.ping ?? 0), kills: this.killsOf(m.key, tick) }
+      }),
       tv: Math.round(tv * 50) / 50,
       tvFlying,
       tvShots,
       // Not on the new helicopter of a crew that was just shot down
       damage: damage > 0 && !(alive && at && at.track.health[at.i] > 0.999) ? { amount: Math.round(damage), age: Math.round(damageAge * 4) / 4 } : null,
       speed: at ? Math.round(world.speedOf(at.track, at.i) * 3.6) : 0,
-      altitude: at ? Math.round(at.track.pos[at.i * 3 + 1] - (this.arena?.seaLevel ?? 141.4)) : 0,
+      altitude: at ? Math.round(at.track.pos[at.i * 3 + 1] - this.seaLevel) : 0,
     }
     this.crewCache[index] = current
     return current
   }
 
-  /** Kills of the other crew, a player each, so far */
-  private killsOf(ids: number[], tick: number) {
+  /** Enemies a player killed in the rounds so far: what the statistics count */
+  private killsOf(key: string, tick: number) {
     let kills = 0
     for (const k of this.match.kills) {
       if (k.t > tick) break
-      if (k.crew !== null && k.crew !== k.victimCrew && ids.includes(k.attacker)) kills += k.victims.length
+      if (k.counts && k.attackerKey === key) kills += k.victims.length
     }
     return kills
   }
@@ -923,9 +936,9 @@ export class ReplayScene {
       observed = {
         id,
         name: world.nameOf(id, tick),
-        crew: match.crews[0].members.some((m) => m.ids.includes(id)) ? 0 : match.crews[1].members.some((m) => m.ids.includes(id)) ? 1 : null,
+        crew: crewIndexOf(replay, match.crews, id, tick),
         speed: Math.round(world.speedOf(at.vehicle ?? at.player.track, at.i) * 3.6),
-        altitude: Math.round(_pose.position.y - (this.arena?.seaLevel ?? 141.4)),
+        altitude: Math.round(_pose.position.y - this.seaLevel),
         heading: Math.round(((Math.atan2(_v.x, -_v.z) * 180) / Math.PI + 360) % 360),
         view: this.mode === 'free' ? `Free, ${Math.round(this.spectator.speed)} m/s` : this.frame.label,
         ping: at.player.ping,
@@ -1036,3 +1049,13 @@ export class ReplayScene {
 }
 
 const _aim = makePose()
+
+/** The hulls' triangles of the hitboxes, for hull.ts */
+function hullsOf(hitboxes: HitboxSet) {
+  const hulls = new Map<string, HullMesh>()
+  for (const [template, { hull }] of hitboxes) {
+    const index = hull.geometry.getIndex()
+    if (index) hulls.set(template, hullMesh(hull.geometry.getAttribute('position').array, index.array, (v) => v.applyQuaternion(hull.quaternion).add(hull.position)))
+  }
+  return hulls
+}

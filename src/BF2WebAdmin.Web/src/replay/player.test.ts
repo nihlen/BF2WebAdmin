@@ -4,14 +4,42 @@ import { test } from 'node:test'
 import { Quaternion, Vector3 } from 'three'
 import { PlaybackClock } from './clock.ts'
 import { launchPriority, planShots, shotAt } from './director.ts'
-import { buildMatch, launchKeyTick, passedNear, roundIndexAt, scoreAt } from './match.ts'
+import { type HullMesh, hullDistance, hullMesh, measureHulls } from './hull.ts'
+import { buildMatch, isAttackHeli, launchKeyTick, type Match, passedNear, roundIndexAt, scoreAt, summaryCrews } from './match.ts'
 import { createMockReplay } from './mock.ts'
 import { launchText, plainText } from './format-text.ts'
 import { computeStats } from './stats.ts'
 import { indexAt, presentAt, samplePosition, sampleRotation, sampleVelocity } from './track.ts'
+import type { PlayerTrack, Replay } from './types.ts'
+import { ReplayWorld } from './world.ts'
 
 const replay = createMockReplay()
 const match = buildMatch(replay)
+
+/** Kills by name, as the HUD and as the statistics count them */
+const hudKills = (m: Match) => Object.fromEntries(m.crews.flatMap((c) => c.members.map((x) => [x.name, m.kills.filter((k) => k.counts && k.attackerKey === x.key).reduce((n, k) => n + k.victims.length, 0)])))
+const statKills = (r: Replay, m: Match) => Object.fromEntries(computeStats(r, m).players.map((p) => [p.name, p.kills]))
+const kill = (t: number, victim: number, attacker: number, weapon = 'ahe_z10_Gun') => ({ t, k: 'kill' as const, victim, attacker, weapon, kind: 0, vp: [0, 0, 0], ap: [0, 0, 0], vehicle: '' })
+const addEvents = (r: Replay, ...events: Replay['events']) => {
+  r.events.push(...events)
+  r.events.sort((a, b) => a.t - b.t)
+}
+/** A box of a helicopter's size: half sizes in metres */
+function boxHull(x: number, y: number, z: number): HullMesh {
+  const corners = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [i & 1 ? x : -x, i & 2 ? y : -y, i & 4 ? z : -z])
+  return hullMesh(corners, [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3])
+}
+/** Moves what a player does after tick to another id, as after a reconnect */
+function moveId(r: Replay, from: number, to: number, after: number) {
+  const old = r.playerTracks.find((t) => t.id === from && t.ticks[t.ticks.length - 1] > after)!
+  const at = old.ticks.findIndex((t) => t > after)
+  const cut = (part: 0 | 1) => Object.fromEntries(Object.entries(old).map(([k, v]) => {
+    if (typeof v === 'number') return [k, part ? to : from]
+    const size = v.length / old.ticks.length
+    return [k, part ? v.slice(at * size) : v.slice(0, at * size)]
+  })) as unknown as PlayerTrack
+  r.playerTracks.splice(r.playerTracks.indexOf(old), 1, cut(0), cut(1))
+}
 
 test('index and presence follow the ticks and their gaps', () => {
   const ticks = Int32Array.from([10, 11, 12, 20, 21])
@@ -109,7 +137,9 @@ test('a missile is shown at its hit, or where it passed the enemy', () => {
   assert.equal(launchKeyTick(hit), hit.impact)
   const near = { ...hit, outcome: 'terrain' as const, closest: { ...hit.closest!, tick: hit.start + 40.4, tested: 1.13 } }
   assert.equal(launchKeyTick(near), Math.round(hit.start + 40.4))
-  assert.equal(launchText(near, match, replay), 'Passed 1.1 m from the hull')
+  assert.equal(launchText(near, match, replay), 'Passed 1.1 m from its centre')
+  assert.equal(launchText({ ...near, closest: { ...near.closest, tested: 0.46, hull: true } }, match, replay), 'Passed 0.46 m from the hull')
+  assert.equal(launchText({ ...near, closest: { ...near.closest, tested: 0.004, hull: true } }, match, replay), 'Brushed the hull without a hit')
   assert.equal(launchKeyTick({ ...near, closest: { ...near.closest, tested: 90 } }), hit.impact)
 })
 
@@ -155,4 +185,156 @@ test('the director covers the match without holes, shows every kill and keeps it
   const short = shots.filter((s) => s.to - s.from < 20)
   assert.equal(short.length, 0, JSON.stringify(short))
   assert.ok(match.launches.some((l) => launchPriority(l) === 100))
+})
+
+test('the distance to a hull is to its nearest face, edge or corner, and 0 through it', () => {
+  const hull = boxHull(1, 1, 7)
+  const v = (x: number, y: number, z: number) => new Vector3(x, y, z)
+  const near = (a: Vector3, b: Vector3) => hullDistance(hull, a, b)!
+  assert.ok(Math.abs(near(v(3, 0, -20), v(3, 0, 20)).distance - 2) < 1e-6)
+  // Between the segment's ends, past an edge
+  const edge = near(v(5, -3, 0), v(-3, 5, 0))
+  assert.ok(Math.abs(edge.distance - 0) < 1e-6)
+  assert.ok(Math.abs(near(v(6, -2, 0), v(-2, 6, 0)).distance - Math.SQRT2) < 1e-6)
+  assert.ok(Math.abs(near(v(2, 2, 8), v(9, 9, 9)).distance - Math.sqrt(3)) < 1e-6)
+  assert.equal(near(v(-5, 0.2, 0.3), v(5, 0.2, 0.3)).distance < 1e-6, true)
+  assert.ok(Math.abs(near(v(-5, 3, 0), v(5, 3, 0)).point.y - 1) < 1e-6)
+  assert.equal(hullDistance(hull, v(9, 0, 0), v(9, 1, 0), 5), null)
+})
+
+test('misses are measured from the hull, and a hull hit is at no distance', async () => {
+  const m = buildMatch(replay)
+  const centre = m.launches.map((l) => l.closest)
+  const hulls = new Map(['ahe_ah1z', 'ahe_z10'].map((t) => [t, boxHull(1, 1.5, 7)]))
+  await measureHulls(m.launches, replay, hulls)
+  let measured = 0
+  for (const l of m.launches) {
+    if (!l.closest?.hull) continue
+    measured++
+    assert.ok(l.closest.tested <= centre[l.index]!.tested && l.closest.tested >= centre[l.index]!.tested - 7.3, `${l.index}`)
+    if (l.outcome === 'kill') assert.deepEqual([l.closest.tested, l.closest.tick], [0, l.impact])
+  }
+  assert.ok(measured > 5, `${measured}`)
+  // Without the mesh nothing changes
+  const bare = buildMatch(replay)
+  await measureHulls(bare.launches, replay, new Map())
+  assert.deepEqual(bare.launches.map((l) => l.closest), centre)
+})
+
+test('the mock tests a missile against the target of the next tick, rewound by the lag', () => {
+  for (const trace of replay.missiles) {
+    const [target] = trace.targets
+    const vehicle = replay.vehicles.find((v) => v.id === target.root)!
+    const lag = trace.lag[0] / (1000 / 30)
+    for (let k = 0; k < trace.length - 1; k++) {
+      const i = indexAt(vehicle.ticks, Math.round(trace.firstTick + k + 1 - lag))
+      for (const c of [0, 1, 2]) assert.ok(Math.abs(vehicle.pos[i * 3 + c] - target.testedPos[k * 3 + c]) < 0.01)
+    }
+  }
+})
+
+test('a missing sample of the target is interpolated for where it really was', () => {
+  const whole = match.launches.find((l) => l.trace && l.outcome !== 'kill' && l.closest!.tick % 1 > 0.01)!
+  const holed = structuredClone(replay)
+  const v = holed.vehicles.find((x) => x.id === whole.closest!.root)!
+  const gap = v.ticks.indexOf(Math.ceil(whole.closest!.tick))
+  const keep = Array.from(v.ticks.keys()).filter((i) => i !== gap)
+  Object.assign(v, { ticks: v.ticks.filter((_, i) => i !== gap), health: v.health.filter((_, i) => i !== gap), team: v.team.filter((_, i) => i !== gap), pos: Float32Array.from(keep.flatMap((i) => [...v.pos.slice(i * 3, i * 3 + 3)])), rot: Float32Array.from(keep.flatMap((i) => [...v.rot.slice(i * 3, i * 3 + 3)])) })
+  const closest = buildMatch(holed).launches[whole.index].closest!
+  assert.ok(Math.abs(closest.current - whole.closest!.current) < 0.05, `${closest.current} ${whole.closest!.current}`)
+})
+
+test('an id given to someone else later is followed by player and tick', () => {
+  // The first crew's pilot leaves, the enemy's pilot comes back with that id, and a substitute joins
+  const r = structuredClone(replay)
+  const at = r.rounds[2].endTick! + 100
+  r.players[0].to = r.players[2].to = at
+  r.players.push({ ...r.players[2], id: 0, from: at + 1, to: r.endTick }, { id: 5, name: 'WA Late', hash: 'late', country: null, bot: false, from: at + 1, to: r.endTick })
+  moveId(r, 0, 5, at)
+  moveId(r, 2, 0, at)
+  for (const round of r.rounds) if (round.startTick > at) for (const p of round.players) {
+    if (p.id === 2) p.id = 0
+    else if (p.id === 0) Object.assign(p, { id: 5, name: 'WA Late', hash: 'late' })
+  }
+  const m = buildMatch(r)
+  const world = new ReplayWorld(r, m)
+  const mid = r.rounds[3].startTick + 300
+  const crew = m.crews.map((c) => Object.fromEntries(c.members.map((x, i) => [x.name, world.memberIds(c.index, mid)[i]])))
+  assert.deepEqual(crew, [{ 'WA Falcon': -1, 'WA Late': 5, 'WA Viper': 1 }, { 'PRE Dragon': 0, 'PRE Mantis': 3 }])
+  assert.equal(world.crewVehicle(0, mid)!.track.template, 'ahe_ah1z')
+  assert.equal(world.crewVehicle(1, mid)!.track.template, 'ahe_z10')
+  // Keys 1 and 2 are for those who play
+  assert.deepEqual(world.lineUp(0, mid).map((x) => x.id).sort(), [1, 5])
+  assert.deepEqual(hudKills(m), statKills(r, m))
+  assert.ok(planShots(m, r.startTick, r.endTick).every((s) => s.player >= 0))
+})
+
+test('a player who comes back with another tag and id is the same player', () => {
+  const r = structuredClone(replay)
+  const at = r.rounds[1].endTick! + 100
+  r.players[1].to = at
+  r.players.push({ ...r.players[1], id: 6, name: '=NEW= Viper', from: at + 1, to: r.endTick })
+  moveId(r, 1, 6, at)
+  for (const round of r.rounds) if (round.startTick > at) for (const p of round.players) if (p.id === 1) Object.assign(p, { id: 6, name: '=NEW= Viper' })
+  for (const e of r.events) if (e.t > at && e.k === 'kill') {
+    if (e.attacker === 1) e.attacker = 6
+    if (e.victim === 1) e.victim = 6
+  }
+  const m = buildMatch(r)
+  assert.equal(m.crews[0].members.length, 2)
+  assert.deepEqual(new ReplayWorld(r, m).memberIds(0, r.rounds[3].startTick + 300), [0, 6])
+  assert.deepEqual(hudKills(m), hudKills(match))
+  assert.deepEqual(summaryCrews(r).map((c) => c.score), summaryCrews(replay).map((c) => c.score))
+})
+
+test('a team-mate outside the crew is no enemy', () => {
+  const r = structuredClone(replay)
+  for (const id of [2, 3]) r.playerTracks[id].team.fill(2)
+  const m = buildMatch(r)
+  assert.ok(m.kills.every((k) => !k.enemy && !k.counts))
+  assert.ok(m.launches.every((l) => l.outcome !== 'hit' && l.outcome !== 'kill' && l.closest === null))
+  assert.deepEqual(Object.values(statKills(r, m)), [0, 0, 0, 0])
+})
+
+test('warm-up kills count nowhere, after a dropped round neither', () => {
+  const r = structuredClone(replay)
+  r.rounds[1].endTick = null
+  r.rounds[1].winner = 0
+  addEvents(r, kill(r.rounds[2].startTick - 150, 0, 3))
+  const m = buildMatch(r)
+  // It ends with the crew that went down
+  assert.ok(Math.abs(m.rounds[1].end - match.kills[1].t) <= 3, `${m.rounds[1].end} ${match.kills[1].t}`)
+  assert.equal(m.rounds[1].open, true)
+  assert.equal(m.dead.length, 5)
+  assert.deepEqual(hudKills(m), hudKills(match))
+  assert.deepEqual(statKills(r, m), hudKills(m))
+})
+
+test('a mid-air collision is a kill per crew', () => {
+  const r = structuredClone(replay)
+  const t = r.rounds[1].startTick + 400
+  addEvents(r, ...[0, 2, 1, 3].map((victim) => kill(t, victim, -1, '')))
+  assert.deepEqual(buildMatch(r).kills.filter((k) => k.t === t).map((k) => [k.victims, k.victimCrew, k.counts]), [[[0, 1], 0, false], [[2, 3], 1, false]])
+})
+
+test('two crews of one clan have different names', () => {
+  const r = structuredClone(replay)
+  const rename = (p: { name: string }) => (p.name = p.name.replace('WA', 'PRE'))
+  r.players.forEach(rename)
+  for (const round of r.rounds) round.players.forEach(rename)
+  assert.deepEqual(buildMatch(r).crews.map((c) => c.name), ['PRE Falcon', 'PRE Dragon'])
+  assert.deepEqual(summaryCrews(r).map((c) => c.name), ['PRE Falcon', 'PRE Dragon'])
+})
+
+test('a recording without the first rounds says where its score starts; one without rounds deals no crews', () => {
+  const r = structuredClone(replay)
+  assert.equal(match.scoreFrom, 0)
+  r.rounds.forEach((x) => (x.number += 5))
+  assert.equal(buildMatch(r).scoreFrom, 6)
+  assert.deepEqual(summaryCrews({ rounds: [], players: r.players }).map((c) => c.players), [[], []])
+})
+
+test('the Havoc is an attack helicopter', () => {
+  assert.ok(['ahe_ah1z', 'AHE_Havoc', 'ahe_z10'].every(isAttackHeli))
+  assert.equal(isAttackHeli('ahe_mh60s'), false)
 })

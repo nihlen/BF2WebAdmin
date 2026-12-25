@@ -4,7 +4,7 @@ import { facesNear, findPart, HitboxModel, type HitboxSet, partMesh } from '@/vi
 import { missilePose } from './cameras'
 import { CURRENT_COLOR, HIT_COLOR, IMPACT_COLOR, PARTS_COLOR, PATH_COLOR, SWEEP_COLOR, TESTED_COLOR } from './colors'
 import type { Models } from './helis'
-import { isHeli, type Launch } from './match'
+import { isHeli, type Launch, ridersOf } from './match'
 import { Ribbon } from './ribbon'
 import { sampleRotation } from './track'
 import { makePose, type ReplayWorld } from './world'
@@ -81,7 +81,8 @@ export class MissileAnalysis {
     this.group.add(this.missile, this.path.mesh, this.flown.mesh, this.sweep.mesh, this.closest.mesh, this.dot)
 
     trace?.targets.forEach((target, index) => {
-      if (!isHeli(target.template) || !moved(target.testedPos)) return
+      // Someone is in it, hovering or not: a parked helicopter near the path is a target too
+      if (!isHeli(target.template) || !ridersOf(world.replay, target.root, trace.firstTick).length) return
       // The shooter's own helicopter is a target near the launch: it says nothing
       const shooter = world.playerAt(launch.owner, launch.start)
       if (shooter?.root === target.root) return
@@ -207,7 +208,7 @@ export class MissileAnalysis {
         if (live) t.link.setPoints([_pose2.position, pose.position])
         if (closest && closest.target === t.index && Math.abs(tick - closest.tick) < 6) {
           this.closest.mesh.visible = true
-          this.closest.setPoints([missile.position, pose.position])
+          this.closest.setPoints(closest.point ? [missilePose(launch, closest.tick, this.world, makePose()).position, _v.fromArray(closest.point).clone()] : [missile.position, pose.position])
         }
       }
     }
@@ -226,12 +227,6 @@ export class MissileAnalysis {
       for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
     })
   }
-}
-
-/** A parked vehicle near the path is a target too */
-function moved(tested: Float32Array) {
-  const last = tested.length - 3
-  return Math.hypot(tested[last] - tested[0], tested[last + 1] - tested[1], tested[last + 2] - tested[2]) > 0.5
 }
 
 const _v = new Vector3()

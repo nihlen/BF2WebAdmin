@@ -275,7 +275,7 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
 
   const pickPlayer = useCallback(
     (n: number) => {
-      const seats = [0, 1].flatMap((crew) => [0, 1].map((seat) => scene.world.memberIds(crew as 0 | 1, scene.clock.tick)[seat] ?? -1))
+      const seats = ([0, 1] as const).flatMap((crew) => [0, 1].map((seat) => scene.world.lineUp(crew, scene.clock.tick)[seat]?.id ?? -1))
       if (seats[n] >= 0) scene.setPlayer(seats[n])
     },
     [scene],

@@ -89,7 +89,7 @@ const parts = {
       await page.keyboard.press(key)
       await page.waitForTimeout(40)
     }
-    check('player keys', (await scene(page, (r) => r.playerId === r.match.crews[1].members[1].ids[0])) === true)
+    check('player keys', (await scene(page, (r) => r.playerId === r.match.crews[1].members[1].ids[0].id)) === true)
     // Fly
     await page.keyboard.press('KeyF')
     const at = await scene(page, (r) => r.camera.position.toArray())

@@ -1,3 +1,4 @@
+import { HULL_RANGE } from './hull.ts'
 import { isHeli, type Launch, type Match, passedNear, playerName, shortName } from './match.ts'
 import { type Replay, TICK_RATE } from './types.ts'
 
@@ -24,7 +25,7 @@ export function weaponKind(weapon: string): 'tv' | 'rocket' | 'gun' | 'other' {
 const weaponNames = { tv: 'TV missile', rocket: 'Rockets', gun: 'Cannon', other: '' }
 export const weaponName = (weapon: string) => weaponNames[weaponKind(weapon)] || (weapon ? weapon.replaceAll('_', ' ') : 'Crash')
 
-export const heliName = (template: string) => (/z10/i.test(template) ? 'Z-10' : /ah1z/i.test(template) ? 'AH-1Z' : template.replaceAll('_', ' '))
+export const heliName = (template: string) => (/havoc/i.test(template) ? 'Mi-28' : /z10/i.test(template) ? 'Z-10' : /ah1z/i.test(template) ? 'AH-1Z' : template.replaceAll('_', ' '))
 
 /** A map's name as people write it: dalian_2_v_2 is Dalian 2v2 */
 export const mapTitle = (map: string) =>
@@ -33,10 +34,16 @@ export const mapTitle = (map: string) =>
     .replaceAll('_', ' ')
     .replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase())
 
+/** A distance: to the centimetre under a metre, where that decides about a hit */
+export const metres = (x: number) => (x === 0 ? '0 m' : `${x.toFixed(x < 1 ? 2 : 1)} m`)
+
 /** What a missile did, in a few words */
 export function launchText(launch: Launch, match: Match, replay: Replay): string {
   const collision = launch.trace?.collisions[0]
-  if (passedNear(launch)) return `Passed ${launch.closest!.tested.toFixed(1)} m from the hull`
+  const { closest } = launch
+  // Nearer than the recording's rounding, and the server says it did not hit
+  if (closest?.hull && closest.tested < 0.02 && passedNear(launch)) return 'Brushed the hull without a hit'
+  if (closest && passedNear(launch)) return `Passed ${metres(closest.tested)} from ${closest.hull ? 'the hull' : 'its centre'}`
   switch (launch.outcome) {
     case 'kill': {
       const kill = match.kills.find((k) => k.launch === launch.index)
@@ -51,7 +58,10 @@ export function launchText(launch: Launch, match: Match, replay: Replay): string
       return 'Hit the ground or water'
     default:
       // Closest at the muzzle: it never got nearer
-      return launch.closest && launch.closest.tick > launch.start + 5 ? `Missed by ${launch.closest.tested.toFixed(1)} m` : 'Missed'
+      if (!closest || closest.tick <= launch.start + 5) return 'Missed'
+      if (closest.hull) return `Missed by ${metres(closest.tested)}`
+      // From the centre: far away the hull's size does not matter
+      return closest.tested > HULL_RANGE ? `Missed by about ${Math.round(closest.tested)} m` : `Missed its centre by ${metres(closest.tested)}`
   }
 }
 

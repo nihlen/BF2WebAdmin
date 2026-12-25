@@ -1,4 +1,4 @@
-import { type CrewIndex, damageTaken, isRocket, isTv, type Match, playerById, playerKey } from './match.ts'
+import { areEnemies, countedRound, type CrewIndex, damageTaken, isRocket, isTv, type Match, playerById, playerKey } from './match.ts'
 import { connected } from './track.ts'
 import { type Replay, TICK_RATE } from './types.ts'
 
@@ -57,11 +57,12 @@ export function computeStats(replay: Replay, match: Match, seaLevel = 141.4): Ma
     return player ? byKey.get(playerKey(player)) : undefined
   }
   // Warm-up shots and kills between the rounds do not count, unless there are no rounds at all
-  const inRound = (tick: number) => !match.rounds.length || match.rounds.some((r) => tick >= r.start && tick <= r.end + 3 * TICK_RATE)
+  const inRound = (tick: number) => countedRound(match, tick) !== null
+  const enemies = (a: number, b: number, tick: number) => areEnemies(replay, match.crews, a, b, tick)
   const rounds = match.rounds.map((r): RoundStats => ({
     index: r.index, number: r.number, seconds: (r.end - r.start) / TICK_RATE, winner: r.winner, tvShots: [0, 0], damage: [0, 0], weapon: '',
   }))
-  const roundAt = (tick: number) => rounds[match.rounds.findIndex((r) => tick >= r.start && tick <= r.end + 3 * TICK_RATE)]
+  const roundAt = (tick: number) => rounds[countedRound(match, tick) ?? -1] as RoundStats | undefined
 
   for (const e of replay.events) {
     if (!('t' in e) || !inRound(e.t)) continue
@@ -69,7 +70,7 @@ export function computeStats(replay: Replay, match: Match, seaLevel = 141.4): Ma
       const victim = statsOf(e.victim, e.t)
       const attacker = statsOf(e.attacker, e.t)
       if (victim) victim.deaths++
-      if (attacker && victim && attacker.crew !== victim.crew) {
+      if (attacker && enemies(e.attacker, e.victim, e.t)) {
         attacker.kills++
         const round = roundAt(e.t)
         if (round) round.weapon = e.weapon
@@ -79,12 +80,13 @@ export function computeStats(replay: Replay, match: Match, seaLevel = 141.4): Ma
       const attacker = statsOf(e.attacker, e.t)
       const amount = damageTaken(e, replay)
       if (victim) victim.damageTaken += amount
-      if (attacker && attacker.crew !== victim?.crew) {
+      const enemy = attacker !== undefined && enemies(e.attacker, e.victim, e.t)
+      if (attacker && enemy) {
         attacker.damageDealt += amount
         const round = roundAt(e.t)
         if (round) round.damage[attacker.crew] += amount
       }
-      if (attacker && attacker.crew !== victim?.crew && isRocket(e.projectile || e.weapon)) attacker.rocketHits++
+      if (attacker && enemy && isRocket(e.projectile || e.weapon)) attacker.rocketHits++
     }
   }
   for (const l of match.launches) {

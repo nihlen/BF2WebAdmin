@@ -1,4 +1,5 @@
-import { presentAt } from './track.ts'
+import { Vector3 } from 'three'
+import { indexAt, presentAt, samplePosition } from './track.ts'
 import { type MissileTrace, type PlayerTrack, type ProjectileTrack, type Replay, type ReplayEvent, type ReplayPlayer, type ReplayRound, type ReplaySummary, TICK_RATE, type VehicleTrack } from './types.ts'
 
 // What the player shows of a replay beyond its tracks: the two crews (followed by their players when the teams swap),
@@ -11,12 +12,13 @@ export type EventOf<K extends ReplayEvent['k']> = Extract<ReplayEvent, { k: K }>
 export const isTv = (template: string) => /tv$/i.test(template)
 export const isRocket = (template: string) => /hydra|s8|rocket/i.test(template)
 export const isHeli = (template: string) => /^(ahe|the|she)_/i.test(template)
-export const isAttackHeli = (template: string) => /^ahe_(ah1z|z10)$/i.test(template)
+export const isAttackHeli = (template: string) => /^ahe_(ah1z|z10|havoc)$/i.test(template)
 
 /** The gunner's TV launcher reloads its one missile in 6.65 s (measured on the server) */
 export const TV_RELOAD_TICKS = Math.round(6.65 * TICK_RATE)
 
-export type CrewMember = { key: string; name: string; hash: string; country: string | null; bot: boolean; ids: number[]; seat: number }
+/** ids: the player ids they had, each for a while: the game gives a leaver's id to the next who joins */
+export type CrewMember = { key: string; name: string; hash: string; country: string | null; bot: boolean; ids: { id: number; from: number; to: number }[]; seat: number }
 
 export type Crew = { index: CrewIndex; name: string; members: CrewMember[] }
 
@@ -25,7 +27,7 @@ export type RoundInfo = {
   number: number
   start: number
   end: number
-  /** The recording ended, or the round was dropped, before its result */
+  /** Without a result: the recording ended first, or the round was dropped */
   open: boolean
   /** The team each crew plays this round */
   teams: [number, number]
@@ -42,6 +44,12 @@ export type Kill = {
   /** The kill events of the same shot: usually the pilot and the gunner */
   events: EventOf<'kill'>[]
   attacker: number
+  /** playerKey of the attacker, null none */
+  attackerKey: string | null
+  /** The victims are on the other team */
+  enemy: boolean
+  /** It counts for the attacker: an enemy, during a round */
+  counts: boolean
   victims: number[]
   crew: CrewIndex | null
   victimCrew: CrewIndex | null
@@ -70,8 +78,11 @@ export type Launch = {
   /** The tick the impact is shown at, -1 none */
   impact: number
   lagMs: number
-  /** Closest to the enemy: metres to where the server tested it (blue) and to where it was (red), at a tick */
-  closest: { tick: number; root: number; target: number; tested: number; current: number } | null
+  /** The trace's targets with an enemy in them at the launch */
+  targets: number[]
+  /** Closest to the enemy: metres to where the server tested it (blue) and to where it was (red), at a tick. From the
+   *  helicopter's centre until hull.ts has measured it from the hull, then with the hull's nearest point in the world */
+  closest: { tick: number; root: number; target: number; tested: number; current: number; hull: boolean; point: [number, number, number] | null } | null
 }
 
 export type Match = {
@@ -79,6 +90,8 @@ export type Match = {
   rounds: RoundInfo[]
   kills: Kill[]
   launches: Launch[]
+  /** The number of the first round when the recording started later in the match: the score counts from there, 0 from the start */
+  scoreFrom: number
   marks: { t: number; label: string }[]
   dead: { from: number; to: number }[]
   /** The largest span of ticks with a helicopter in it: what the player opens at */
@@ -102,12 +115,52 @@ export const playerKey = (p: { hash: string; name: string; bot?: boolean }) => (
 
 export function playerById(replay: Replay, id: number, tick: number): ReplayPlayer | undefined {
   let best: ReplayPlayer | undefined
+  const away = (p: ReplayPlayer) => Math.max(p.from - tick, tick - p.to)
   for (const p of replay.players) {
     if (p.id !== id) continue
-    if (tick >= p.from && tick <= p.to) return p
-    if (!best || Math.abs(p.from - tick) < Math.abs(best.from - tick)) best = p
+    if (away(p) <= 0) return p
+    if (!best || away(p) < away(best)) best = p
   }
   return best
+}
+
+/** The id a crew's player has at tick, -1 when they are not on the server */
+export const memberId = (member: CrewMember, tick: number) => member.ids.find((x) => tick >= x.from && tick <= x.to)?.id ?? -1
+
+/** The team a player is on at tick (or was last on before it), 0 unknown */
+export function teamAt(replay: Replay, id: number, tick: number) {
+  let team = 0
+  let last = -Infinity
+  for (const t of replay.playerTracks) {
+    if (t.id !== id) continue
+    const i = indexAt(t.ticks, tick)
+    if (i < 0 || t.ticks[i] <= last) continue
+    last = t.ticks[i]
+    team = t.team[i]
+  }
+  return team
+}
+
+/** The crew a player belongs to, whoever has the id at tick */
+export function crewIndexOf(replay: Replay, crews: readonly Crew[], id: number, tick: number): CrewIndex | null {
+  const player = id < 0 ? undefined : playerById(replay, id, tick)
+  if (!player) return null
+  const key = playerKey(player)
+  return crews.find((c) => c.members.some((m) => m.key === key))?.index ?? null
+}
+
+/** Whether two players are on different teams at tick. Without teams in the recording: in different crews */
+export function areEnemies(replay: Replay, crews: readonly Crew[], a: number, b: number, tick: number) {
+  if (a < 0 || b < 0 || a === b) return false
+  const teams = [teamAt(replay, a, tick), teamAt(replay, b, tick)]
+  if (teams.every((t) => t === 1 || t === 2)) return teams[0] !== teams[1]
+  const [one, two] = [a, b].map((id) => crewIndexOf(replay, crews, id, tick))
+  return one !== null && two !== null && one !== two
+}
+
+/** The round a kill, a shot or a flight at tick counts for. Between the rounds nothing does; without rounds everything (-1) */
+export function countedRound(match: Pick<Match, 'rounds'>, tick: number) {
+  return match.rounds.length ? (match.rounds.findLast((r) => tick >= r.start && tick <= r.end + 3 * TICK_RATE)?.index ?? null) : -1
 }
 
 export const playerName = (replay: Replay, id: number, tick: number) => (id < 0 ? '' : (playerById(replay, id, tick)?.name ?? `#${id}`))
@@ -147,14 +200,13 @@ function buildCrews(replay: Replay): [Crew, Crew] {
       hash: player?.hash ?? '',
       country: player?.country ?? null,
       bot: player?.bot ?? false,
-      ids: [...new Set(replay.players.filter((p) => playerKey(p) === key).map((p) => p.id))],
+      ids: replay.players.filter((p) => playerKey(p) === key).map(({ id, from, to }) => ({ id, from, to })),
       seat,
     })
   }
 
   const keyOf = (p: { id: number; name: string; hash: string }) => {
-    const known = replay.players.find((x) => x.id === p.id && x.name === p.name)
-    return playerKey(known ?? p)
+    return roundPlayerKey(replay.players, p)
   }
   for (const round of replay.rounds) {
     // The crews of the first round are on team 2 (left, blue) and team 1; later rounds follow their players
@@ -184,24 +236,43 @@ function buildCrews(replay: Replay): [Crew, Crew] {
   }
   for (const crew of crews) {
     crew.members.sort((a, b) => (a.seat < 0 ? 9 : a.seat) - (b.seat < 0 ? 9 : b.seat))
-    crew.name = crewName(crew.members.slice(0, 2).map((m) => m.name), (crew.index === 0 ? replay.head.team2 : replay.head.team1) || (crew.index === 0 ? 'Blue' : 'Red'))
   }
+  const names = crewNames(
+    crews.map((c) => c.members.slice(0, 2).map((m) => m.name)),
+    [replay.head.team2 || 'Blue', replay.head.team1 || 'Red'],
+  )
+  crews.forEach((c, i) => (c.name = names[i]))
   return crews
+}
+
+/** When an open round was over: the first tick with nobody of one crew alive in it, or its last possible one */
+function openRoundEnd(replay: Replay, round: ReplayRound, last: number) {
+  const sides = [1, 2].map((team) => round.players.filter((p) => p.team === team).map((p) => p.id))
+  if (sides.some((ids) => !ids.length)) return last
+  const alive = (id: number, tick: number) => {
+    const at = playerSample(replay.playerTracks, id, tick)
+    return at !== null && at.track.life[at.i] === 1
+  }
+  // Not before both crews were there: the round can start a moment before they spawn
+  let begun = false
+  for (let tick = round.startTick; tick < last; tick += 3) {
+    const standing = sides.map((ids) => ids.some((id) => alive(id, tick)))
+    if (standing[0] && standing[1]) begun = true
+    else if (begun) return tick
+  }
+  return last
 }
 
 export function buildMatch(replay: Replay): Match {
   const crews = buildCrews(replay)
-  const crewOfKey = (key: string): CrewIndex | null => (crews[0].members.some((m) => m.key === key) ? 0 : crews[1].members.some((m) => m.key === key) ? 1 : null)
-  const crewOf = (id: number, tick: number): CrewIndex | null => {
-    const player = id < 0 ? undefined : playerById(replay, id, tick)
-    return player ? crewOfKey(playerKey(player)) : null
-  }
+  const crewOf = (id: number, tick: number) => crewIndexOf(replay, crews, id, tick)
+  const enemies = (a: number, b: number, tick: number) => areEnemies(replay, crews, a, b, tick)
 
   // Rounds
   const score: [number, number] = [0, 0]
   const sorted = [...replay.rounds].sort((a, b) => a.startTick - b.startTick)
   const rounds = sorted.map((source, index): RoundInfo => {
-    const next = sorted[index + 1]?.startTick ?? replay.endTick
+    const next = Math.min(sorted[index + 1]?.startTick ?? replay.endTick, replay.endTick)
     const first = source.players.map((p) => ({ team: p.team, crew: crewOf(p.id, source.startTick) })).find((p) => p.crew !== null && (p.team === 1 || p.team === 2))
     const team0 = first ? (first.crew === 0 ? first.team : 3 - first.team) : 2
     const teams: [number, number] = [team0, 3 - team0]
@@ -212,8 +283,8 @@ export function buildMatch(replay: Replay): Match {
       index,
       number: source.number || index + 1,
       start: source.startTick,
-      end: Math.min(source.endTick ?? next, next),
-      open: source.endTick === null,
+      end: source.endTick === null ? openRoundEnd(replay, source, next) : Math.min(source.endTick, next),
+      open: winner === null,
       teams,
       winner,
       before,
@@ -251,6 +322,7 @@ export function buildMatch(replay: Replay): Match {
       hitRoot: 0,
       impact: -1,
       lagMs: 0,
+      targets: trace ? enemyTargets(replay, trace, enemies) : [],
       closest: null,
     }
     const impact = impacts.find((e) => e.id === (track?.id ?? trace!.id) && e.t >= start && e.t <= end + 15)
@@ -267,13 +339,13 @@ export function buildMatch(replay: Replay): Match {
       if (collision) {
         // Tick k's sweep ends where the sample of tick k + 1 has the missile (viewer/scene.ts, missileSample)
         launch.impact = Math.min(collision.tick + 1, trace.firstTick + trace.length - 1)
-        const onTarget = collision.kind === 'object' && isHeli(collision.rootTemplate) && ridersOf(replay, collision.root, trace.firstTick).some((id) => id !== owner && (crew === null || crewOf(id, trace.firstTick) !== crew))
+        const onTarget = collision.kind === 'object' && isHeli(collision.rootTemplate) && ridersOf(replay, collision.root, trace.firstTick).some((id) => enemies(owner, id, trace.firstTick))
         launch.hitRoot = collision.kind === 'object' ? collision.root : 0
         launch.outcome = collision.kind === 'terrain' ? 'terrain' : onTarget ? 'hit' : 'object'
       } else if (trace.outcome === 'terrain') launch.outcome = 'terrain'
       else if (trace.outcome === 'miss' && launch.outcome === 'unknown') launch.outcome = 'miss'
       if (launch.impact >= 0) end = launch.end = Math.max(start, Math.min(end, launch.impact))
-      launch.closest = closestApproach(replay, trace, crewOf, launch.end)
+      launch.closest = closestApproach(replay, trace, launch.targets, launch.end)
     } else if (launch.impact < 0) launch.outcome = 'miss'
     launches.push(launch)
   }
@@ -294,14 +366,20 @@ export function buildMatch(replay: Replay): Match {
   const kills: Kill[] = []
   for (const e of replay.events) {
     if (e.k !== 'kill') continue
-    const last = kills.at(-1)
-    if (last && e.t - last.t <= TICK_RATE && last.attacker === e.attacker && last.weapon === e.weapon) {
+    // Two crews that die in one collision are two kills
+    const victimCrew = crewOf(e.victim, e.t)
+    const enemy = enemies(e.attacker, e.victim, e.t)
+    const last = kills.findLast((k) => e.t - k.t <= TICK_RATE && k.attacker === e.attacker && k.weapon === e.weapon && k.victimCrew === victimCrew && k.enemy === enemy)
+    if (last) {
       last.events.push(e)
       last.victims.push(e.victim)
       continue
     }
-    const crew = crewOf(e.attacker, e.t)
-    kills.push({ t: e.t, events: [e], attacker: e.attacker, victims: [e.victim], crew, victimCrew: crewOf(e.victim, e.t), weapon: e.weapon, round: roundAt(e.t), launch: -1 })
+    const attacker = e.attacker < 0 ? undefined : playerById(replay, e.attacker, e.t)
+    kills.push({
+      t: e.t, events: [e], attacker: e.attacker, attackerKey: attacker ? playerKey(attacker) : null, enemy, counts: enemy && countedRound({ rounds }, e.t) !== null,
+      victims: [e.victim], crew: crewOf(e.attacker, e.t), victimCrew, weapon: e.weapon, round: roundAt(e.t), launch: -1,
+    })
   }
   for (const kill of kills) {
     let best = -1
@@ -313,7 +391,7 @@ export function buildMatch(replay: Replay): Match {
       if (best < 0 || Math.abs(at - kill.t) < Math.abs((launches[best].impact >= 0 ? launches[best].impact : launches[best].end) - kill.t)) best = l.index
     }
     kill.launch = best
-    if (best >= 0 && kill.crew !== kill.victimCrew) launches[best].outcome = 'kill'
+    if (best >= 0 && kill.enemy) launches[best].outcome = 'kill'
   }
 
   const marks = replay.events.flatMap((e) => (e.k === 'mark' ? [{ t: e.t, label: e.label || 'Bookmark' }] : []))
@@ -329,7 +407,13 @@ export function buildMatch(replay: Replay): Match {
   }
   if (rounds.length && replay.endTick - from > 2 * TICK_RATE) dead.push({ from, to: replay.endTick })
 
-  return { crews, rounds, kills, launches, marks, dead, firstAction: rounds[0] ? Math.max(rounds[0].start - lead, replay.startTick) : firstFlight(replay) }
+  return { crews, rounds, kills, launches, scoreFrom: scoreStart(replay.rounds), marks, dead, firstAction: rounds[0] ? Math.max(rounds[0].start - lead, replay.startTick) : firstFlight(replay) }
+}
+
+/** The first round's number when the recording has not the match's first rounds, else 0 */
+export function scoreStart(rounds: ReplayRound[]) {
+  const first = rounds.reduce((n, r) => Math.min(n, r.number || 1), Infinity)
+  return Number.isFinite(first) && first > 1 ? first : 0
 }
 
 /** It passed the enemy this near without hitting: worth a look at the pass, not at where it ended */
@@ -344,7 +428,7 @@ export function launchKeyTick(l: Launch) {
 }
 
 /** The ids of the players in a vehicle at tick */
-function ridersOf(replay: Replay, root: number, tick: number) {
+export function ridersOf(replay: Replay, root: number, tick: number) {
   return replay.playerTracks.flatMap((p) => {
     const i = presentAt(p.ticks, tick)
     return i >= 0 && p.flags[i] & 1 && p.root[i] === root ? [p.id] : []
@@ -366,14 +450,15 @@ function segmentApproach(a0: ArrayLike<number>, i0: number, a1: ArrayLike<number
   return { u, distance: Math.hypot(r[0] + d[0] * u, r[1] + d[1] * u, r[2] + d[2] * u) }
 }
 
-function closestApproach(replay: Replay, trace: MissileTrace, crewOf: (id: number, tick: number) => CrewIndex | null, end: number): Launch['closest'] {
-  const shooterCrew = crewOf(trace.shooter, trace.firstTick)
+/** Only what the enemy flies: not the shooter's own, which the missile leaves at a metre, nor a parked one */
+function enemyTargets(replay: Replay, trace: MissileTrace, enemies: (a: number, b: number, tick: number) => boolean) {
+  return trace.targets.flatMap((target, index) => (isHeli(target.template) && ridersOf(replay, target.root, trace.firstTick).some((id) => enemies(trace.shooter, id, trace.firstTick)) ? [index] : []))
+}
+
+function closestApproach(replay: Replay, trace: MissileTrace, targets: number[], end: number): Launch['closest'] {
   let best: Launch['closest'] = null
-  trace.targets.forEach((target, index) => {
-    if (!isHeli(target.template)) return
-    // Only one the enemy flies: not the shooter's own, which the missile leaves at a metre, nor a parked one
-    const riders = ridersOf(replay, target.root, trace.firstTick)
-    if (!riders.length || riders.some((id) => id === trace.shooter || (shooterCrew !== null && crewOf(id, trace.firstTick) === shooterCrew))) return
+  targets.forEach((index) => {
+    const target = trace.targets[index]
     const vehicle = vehicleTrackAt(replay, target.root, trace.firstTick)
     for (let k = 1; k < trace.length && trace.firstTick + k <= end; k++) {
       const tested = segmentApproach(trace.pos, k - 1, trace.pos, k, target.testedPos, k - 1, target.testedPos, k - 1)
@@ -381,12 +466,19 @@ function closestApproach(replay: Replay, trace: MissileTrace, crewOf: (id: numbe
       const tick = trace.firstTick + k - 1 + tested.u
       let current = tested.distance
       const v = vehicle ? presentAt(vehicle.ticks, trace.firstTick + k) : -1
-      if (vehicle && v >= 0) current = segmentApproach(trace.pos, k - 1, trace.pos, k, vehicle.pos, v, vehicle.pos, v).distance
-      best = { tick, root: target.root, target: index, tested: tested.distance, current }
+      if (vehicle && v >= 0) {
+        // Between its samples when that tick's is missing
+        samplePosition(vehicle.ticks, vehicle.pos, v, trace.firstTick + k, _red)
+        const red = [_red.x, _red.y, -_red.z]
+        current = segmentApproach(trace.pos, k - 1, trace.pos, k, red, 0, red, 0).distance
+      }
+      best = { tick, root: target.root, target: index, tested: tested.distance, current, hull: false, point: null }
     }
   })
   return best
 }
+
+const _red = new Vector3()
 
 /** The round shown at tick: the one running, or the last one that ended (the first before any) */
 export function roundIndexAt(match: Match, tick: number) {
@@ -413,25 +505,37 @@ export function playerStateAt(replay: Replay, id: number, tick: number) {
   return playerSample(replay.playerTracks, id, tick)
 }
 
-/** A replay in the list: its two crews with their score, from the summary's rounds */
+/** A round's player over the whole match (the bots have no key hash of their own: the replay's players say who is one) */
+const roundPlayerKey = (players: ReplayPlayer[], p: { id: number; name: string; hash: string }) => playerKey(players.find((x) => x.id === p.id && (x.name === p.name || (!!x.hash && x.hash === p.hash))) ?? p)
+
+/** A replay in the list: its two crews with their score, from the summary's rounds. Without rounds nobody knows who
+ *  played whom: the crews are empty */
 export function summaryCrews(summary: Pick<ReplaySummary, 'rounds' | 'players'>) {
+  const keyOf = (p: ReplayRound['players'][number]) => roundPlayerKey(summary.players, p)
   const crews = ([2, 1] as const).map((team) => {
     const first = summary.rounds.find((r) => r.players.some((p) => p.team === team))
     const members = (first?.players ?? []).filter((p) => p.team === team).sort((a, b) => a.seat - b.seat)
-    return { team, players: members.map((p) => p.name), keys: members.map((p) => p.name), score: 0, won: false, name: '' }
+    return { team, players: members.map((p) => p.name), keys: members.map(keyOf), score: 0, won: false, name: '' }
   })
-  if (!crews[0].players.length && !crews[1].players.length) summary.players.slice(0, 8).forEach((p, i) => crews[i % 2].players.push(p.name))
   for (const round of summary.rounds) {
     if (round.winner !== 1 && round.winner !== 2) continue
-    const winners = round.players.filter((p) => p.team === round.winner).map((p) => p.name)
+    const winners = round.players.filter((p) => p.team === round.winner).map(keyOf)
     const count = crews.map((c) => winners.filter((n) => c.keys.includes(n)).length)
     crews[count[0] > count[1] || (count[0] === count[1] && round.winner === 2) ? 0 : 1].score++
   }
+  const names = crewNames(crews.map((c) => c.players), ['US', 'CH'])
   crews.forEach((c, i) => {
     c.won = c.score > crews[1 - i].score
-    c.name = crewName(c.players, c.team === 2 ? 'US' : 'CH')
+    c.name = names[i]
   })
   return crews
+}
+
+/** Both crews' names. Two of one clan: with their pilot's name, which stays with them when the teams swap */
+export function crewNames(players: string[][], fallbacks: [string, string]) {
+  const names = players.map((p, i) => crewName(p, fallbacks[i]))
+  if (names[0] !== names[1]) return names
+  return names.map((name, i) => (players[i].length ? `${name} ${shortName(players[i][0])}` : `${name} ${['US', 'CH'][i]}`))
 }
 
 /** A crew's name: the clan tag its players share, else the players' own names */

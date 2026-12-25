@@ -2,7 +2,7 @@ import { X } from 'lucide-react'
 import { useMemo } from 'react'
 import { cn } from '@/lib/utils'
 import { CURRENT_COLOR, HIT_COLOR, PARTS_COLOR, SWEEP_COLOR, TESTED_COLOR } from '../colors'
-import { formatTicks, launchText, mapTitle, teamVar, weaponName } from '../format-text'
+import { formatTicks, launchText, mapTitle, metres, teamVar, weaponName } from '../format-text'
 import { type Launch, launchKeyTick, playerName, shortName } from '../match'
 import type { ReplayScene } from '../scene'
 import { type Settings, updateSettings, useSettings } from '../settings'
@@ -102,10 +102,10 @@ function LaunchCard({ launch }: { launch: Launch }) {
         <dd>{launch.trace ? `${launch.lagMs} ms` : 'Not recorded'}</dd>
         {closest && (
           <>
-            <dt className="flex items-center gap-1.5"><Dot color={TESTED_COLOR} />Closest to the tested hull</dt>
-            <dd>{closest.tested.toFixed(1)} m</dd>
+            <dt className="flex items-center gap-1.5"><Dot color={TESTED_COLOR} />{closest.hull ? 'Closest to the tested hull' : 'Closest to the tested centre'}</dt>
+            <dd>{metres(closest.tested)}</dd>
             <dt className="flex items-center gap-1.5"><Dot color={CURRENT_COLOR} />And to where it really was</dt>
-            <dd>{closest.current.toFixed(1)} m</dd>
+            <dd>{metres(closest.current)}</dd>
           </>
         )}
         {collision && (
@@ -174,7 +174,7 @@ export function AnalysisLegend() {
 export function StatsPanel({ onClose }: { onClose: () => void }) {
   const scene = useScene()
   const { match, replay } = scene
-  const stats = useMemo(() => computeStats(replay, match), [replay, match])
+  const stats = useMemo(() => computeStats(replay, match, scene.seaLevel), [replay, match, scene])
   const score = match.rounds.at(-1)?.after ?? [0, 0]
   const share = (hits: number, shots: number) => (shots ? `${hits}/${shots}` : '0')
   const cell = 'px-2 py-1.5 text-right'
@@ -183,6 +183,7 @@ export function StatsPanel({ onClose }: { onClose: () => void }) {
   return (
     <PanelFrame title={`${mapTitle(replay.head.map)}: ${match.crews[0].name} ${score[0]}, ${match.crews[1].name} ${score[1]}`} onClose={onClose} className="max-h-full w-[880px] max-w-full">
       <div className="replay-scroll min-h-0 overflow-auto px-3 pb-3">
+        {match.scoreFrom > 0 && <p className="px-2 pb-1.5 text-[12.5px] text-white/60">Recorded from round {match.scoreFrom} on: the rounds before are not in the score.</p>}
         <table className={table}>
           <thead>
             <tr>

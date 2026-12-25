@@ -31,20 +31,21 @@ export function CrewPanel({ index }: { index: 0 | 1 }) {
       <div className="py-1">
         {crew.players.map((p, seat) => (
           <button
-            key={p.name}
+            key={`${p.id} ${p.name}`}
             type="button"
+            disabled={p.id < 0}
             onClick={() => scene.setPlayer(p.id)}
-            title={`Watch ${p.name} (${index * 2 + seat + 1})`}
+            title={p.id < 0 ? `${p.name} left` : seat < 2 ? `Watch ${p.name} (${index * 2 + seat + 1})` : `Watch ${p.name}`}
             className={cn(
               'flex h-[26px] w-full items-center gap-2 px-2.5 text-left text-[13px] hover:bg-white/8 focus-visible:bg-white/12 focus-visible:outline-none',
               right && 'flex-row-reverse text-right',
               observed === p.id && 'bg-white/14',
             )}
           >
-            <kbd className="w-4 shrink-0 rounded-[3px] bg-white/12 text-center font-sans text-[11px] leading-4 text-white/75 max-lg:hidden">{index * 2 + seat + 1}</kbd>
+            <kbd className="w-4 shrink-0 rounded-[3px] bg-white/12 text-center font-sans text-[11px] leading-4 text-white/75 max-lg:hidden">{seat < 2 ? index * 2 + seat + 1 : ''}</kbd>
             <span className={cn('min-w-0 truncate font-medium', !p.alive && 'text-white/45 line-through')}>{shortName(p.name)}</span>
             <span className="shrink-0 text-[11.5px] text-[var(--dim)]">{p.seat === 0 ? 'Pilot' : p.seat === 1 ? 'Gunner' : ''}</span>
-            <span className={cn('shrink-0 text-[11.5px] text-[var(--dim)]', right ? 'mr-auto' : 'ml-auto')}>{p.ping === null ? 'Bot' : `${p.ping} ms`}</span>
+            <span className={cn('shrink-0 text-[11.5px] text-[var(--dim)]', right ? 'mr-auto' : 'ml-auto')}>{p.id < 0 ? 'Left' : p.ping === null ? 'Bot' : `${p.ping} ms`}</span>
             <span className={cn('w-5 shrink-0 font-semibold', right ? 'text-left' : 'text-right')} title={`${p.kills} kills`}>{p.kills}</span>
           </button>
         ))}

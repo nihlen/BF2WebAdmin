@@ -147,6 +147,11 @@ export function createMockReplay(roundCount = 5, seed = 7): Replay {
       const most = hit ? 200 : 165
       for (let k = 0; k < most && i0 + k < target.length; k++) {
         const rewound = enemyAt(i0 + k - lagTicks)
+        // What the step from this tick to the next is tested against: the target a tick later, rewound (types.ts, MissileTrace)
+        const entry = (step: number) => {
+          tested.push(...toBf2(enemyAt(i0 + step + 1 - lagTicks)))
+          testedRot.push(...rotations[1 - side][Math.min(Math.max(Math.round(i0 + step + 1 - lagTicks), 0), target.length - 1)])
+        }
         const age = k / 30
         const speed = Math.min(28 + age * 62, 98)
         const aim = rewound.clone().add(error).sub(position).normalize()
@@ -157,8 +162,7 @@ export function createMockReplay(roundCount = 5, seed = 7): Replay {
         }
         pos.push(position.clone())
         rot.push(lookRotation(direction))
-        tested.push(...toBf2(rewound))
-        testedRot.push(...rotations[1 - side][Math.min(Math.max(Math.round(i0 + k - lagTicks), 0), target.length - 1)])
+        entry(k)
         if (hit && distance < 3.2) {
           collision = {
             tick: at + k - 1, kind: 'object', root: roots[1 - side], rootTemplate: TEMPLATES[1 - side], part: TEMPLATES[1 - side], player: -1, rewound: true,
@@ -171,8 +175,7 @@ export function createMockReplay(roundCount = 5, seed = 7): Replay {
           collision = { tick: at + k, kind: 'terrain', root: 0, rootTemplate: '', part: '', player: -1, rewound: false, p: toBf2(position), n: [0, 1, 0] }
           pos.push(position.clone())
           rot.push(lookRotation(direction))
-          tested.push(...toBf2(rewound))
-          testedRot.push(...rotations[1 - side][i0 + k])
+          entry(k + 1)
           break
         }
       }

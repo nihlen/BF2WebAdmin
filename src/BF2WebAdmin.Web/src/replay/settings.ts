@@ -10,6 +10,8 @@ export type Settings = {
   plates: boolean
   xray: boolean
   trails: boolean
+  /** The TV missiles' paths in their crew's colour */
+  missileTrails: boolean
   aimLines: boolean
   hitboxes: boolean
   /** Tracers, smoke, missile exhausts and explosions */
@@ -22,6 +24,9 @@ export type Settings = {
   range: boolean
   /** Black and white TV pictures */
   tvFilter: boolean
+  tvSight: boolean
+  /** The controls go when the mouse rests while it plays */
+  autoHide: boolean
   skipDead: boolean
   autoSlow: boolean
 }
@@ -33,6 +38,7 @@ const defaults: Settings = {
   plates: true,
   xray: true,
   trails: true,
+  missileTrails: true,
   aimLines: false,
   hitboxes: false,
   effects: true,
@@ -42,6 +48,8 @@ const defaults: Settings = {
   crewPanels: true,
   range: true,
   tvFilter: true,
+  tvSight: true,
+  autoHide: true,
   skipDead: true,
   autoSlow: false,
 }

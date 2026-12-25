@@ -3,8 +3,8 @@ import { useMemo } from 'react'
 import { cn } from '@/lib/utils'
 import { CURRENT_COLOR, HIT_COLOR, PARTS_COLOR, SWEEP_COLOR, TESTED_COLOR } from '../colors'
 import { formatTicks, launchText, mapTitle, teamVar, weaponName } from '../format-text'
-import { type Launch, playerName, shortName } from '../match'
-import { ReplayScene } from '../scene'
+import { type Launch, launchKeyTick, playerName, shortName } from '../match'
+import type { ReplayScene } from '../scene'
 import { type Settings, updateSettings, useSettings } from '../settings'
 import { computeStats } from '../stats'
 import { TICK_RATE } from '../types'
@@ -83,7 +83,7 @@ export function MissilePanel({ onClose }: { onClose: () => void }) {
 function LaunchCard({ launch }: { launch: Launch }) {
   const scene = useScene()
   const { playing, tick } = useHudState((s) => ({ playing: s.playing, tick: s.tick }))
-  const key = ReplayScene.keyTick(launch)
+  const key = launchKeyTick(launch)
   const collision = launch.trace?.collisions[0]
   const { closest } = launch
   const flight = (Math.max(launch.impact, launch.end) - launch.start) / TICK_RATE
@@ -116,7 +116,7 @@ function LaunchCard({ launch }: { launch: Launch }) {
             {collision.kind === 'object' && (
               <>
                 <dt>Tested where</dt>
-                <dd>{collision.rewound ? 'Rewound by the lag' : 'It really was'}</dd>
+                <dd>{collision.rewound ? 'Rewound' : 'It really was'}</dd>
               </>
             )}
           </>
@@ -264,8 +264,8 @@ export function StatsPanel({ onClose }: { onClose: () => void }) {
 
 type BooleanSetting = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
 const toggles: { title: string; items: [BooleanSetting, string][] }[] = [
-  { title: 'On the helicopters', items: [['plates', 'Names and health'], ['xray', 'Silhouettes through terrain (X)'], ['trails', 'Flight trails'], ['aimLines', 'Aim lines'], ['hitboxes', 'Hitboxes'], ['effects', 'Tracers, smoke and explosions']] },
-  { title: 'On the screen', items: [['crewPanels', 'Crew panels'], ['minimap', 'Minimap'], ['killFeed', 'Kill feed'], ['chat', 'Chat'], ['range', 'Distance and TV flight time'], ['tvFilter', 'Black and white TV picture']] },
+  { title: 'On the helicopters', items: [['plates', 'Names and health'], ['xray', 'Silhouettes through terrain (X)'], ['trails', 'Flight trails'], ['missileTrails', 'TV missile paths'], ['aimLines', 'Aim lines'], ['hitboxes', 'Hitboxes'], ['effects', 'Tracers, smoke and explosions']] },
+  { title: 'On the screen', items: [['crewPanels', 'Crew panels'], ['minimap', 'Minimap'], ['killFeed', 'Kill feed'], ['chat', 'Chat'], ['range', 'Distance and TV flight time'], ['tvSight', 'TV sight'], ['tvFilter', 'Black and white TV picture'], ['autoHide', 'Hide the controls while it plays']] },
   { title: 'Playback', items: [['skipDead', 'Skip the time between rounds'], ['autoSlow', 'Slow motion on kills']] },
 ]
 

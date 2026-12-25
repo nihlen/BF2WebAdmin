@@ -335,7 +335,7 @@ export function createMockReplay(roundCount = 5, seed = 7): Replay {
   const end = tick - 1
   const order = Array.from(shots.ticks.values.keys()).sort((a, b) => shots.ticks.values[a] - shots.ticks.values[b])
   const pick = (c: Column, n = 1) => order.flatMap((i) => c.values.slice(i * n, i * n + n))
-  const players: ReplayPlayer[] = PLAYERS.map((p, id) => ({ id, name: p.name, hash: `hash${id}`, country: p.country, bot: true, from: start, to: end }))
+  const players: ReplayPlayer[] = PLAYERS.map((p, id) => ({ id, name: p.name, hash: `hash${id}`, country: p.country, bot: false, from: start, to: end }))
   events.sort((a, b) => a.t - b.t)
   projectiles.sort((a, b) => a.ticks[0] - b.ticks[0])
   missiles.sort((a, b) => a.firstTick - b.firstTick)

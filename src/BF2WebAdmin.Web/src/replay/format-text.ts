@@ -1,4 +1,4 @@
-import { type Launch, type Match, playerName, shortName } from './match.ts'
+import { isHeli, type Launch, type Match, passedNear, playerName, shortName } from './match.ts'
 import { type Replay, TICK_RATE } from './types.ts'
 
 /** Text without the game's colour and font codes (\u00a7C1001, \u00a73) */
@@ -34,8 +34,9 @@ export const mapTitle = (map: string) =>
     .replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase())
 
 /** What a missile did, in a few words */
-export function launchText(launch: Launch, match: Match, replay: Replay) {
+export function launchText(launch: Launch, match: Match, replay: Replay): string {
   const collision = launch.trace?.collisions[0]
+  if (passedNear(launch)) return `Passed ${launch.closest!.tested.toFixed(1)} m from the hull`
   switch (launch.outcome) {
     case 'kill': {
       const kill = match.kills.find((k) => k.launch === launch.index)
@@ -44,7 +45,8 @@ export function launchText(launch: Launch, match: Match, replay: Replay) {
     case 'hit':
       return collision && collision.part.toLowerCase() !== collision.rootTemplate.toLowerCase() ? `Hit ${collision.part.replaceAll('_', ' ')}` : 'Hit'
     case 'object':
-      return 'Hit an object'
+      if (!collision) return 'Hit an object'
+      return isHeli(collision.rootTemplate) ? 'Hit a helicopter without an enemy in it' : `Hit ${collision.rootTemplate.replaceAll('_', ' ')}`
     case 'terrain':
       return 'Hit the ground or water'
     default:

@@ -22,7 +22,7 @@ import { SpectatorControls } from '@/viewer/spectator'
 import { disposeTree } from '@/viewer/world'
 import { MissileAnalysis } from './analysis'
 import { type Arena, loadArena } from './arena'
-import { applyFrame, type CameraMode, type Frame, makeFrame, OrbitInput, type RigContext, Rigs } from './cameras'
+import { applyFrame, type CameraMode, type Frame, makeFrame, missilePose, OrbitInput, type RigContext, Rigs } from './cameras'
 import { PlaybackClock } from './clock'
 import { PARTS_COLOR, teamColor, TESTED_COLOR } from './colors'
 import { planShots, type Shot, shotAt } from './director'
@@ -30,7 +30,7 @@ import { Effects } from './effects'
 import { type HeliModel, loadModels, type Models } from './helis'
 import { plainText } from './format-text'
 import { type HudCrew, type HudObserved, HudStore, initialHud } from './hud-store'
-import { buildMatch, damageTaken, isAttackHeli, type Launch, type Match, roundIndexAt, scoreAt, shortName, TV_RELOAD_TICKS } from './match'
+import { buildMatch, damageTaken, isAttackHeli, type Launch, launchKeyTick, type Match, roundIndexAt, scoreAt, shortName, TV_RELOAD_TICKS } from './match'
 import { Ribbon, setRibbonResolution } from './ribbon'
 import type { Settings } from './settings'
 import { type Replay, TICK_RATE, type VehicleTrack } from './types'
@@ -41,6 +41,7 @@ import { makePose, ReplayWorld } from './world'
 
 const TRAIL_TICKS = 6 * TICK_RATE
 const TRAIL_POINTS = 90
+const MISSILE_TRAIL_TICKS = 3 * TICK_RATE
 const HUD_MS = 80
 const BLEND_MS = 750
 /** Farther apart than this, a camera cuts instead of flying across the map */
@@ -97,6 +98,7 @@ export class ReplayScene {
   private analysis: MissileAnalysis | null = null
   private readonly vehicles = new Map<VehicleTrack, VehicleView>()
   private readonly soldiers = new Map<number, Mesh>()
+  private readonly missileTrails = new Map<number, Ribbon>()
   private readonly soldierGeometry = new CapsuleGeometry(0.35, 1.1, 4, 10)
   private settings: Settings
 
@@ -317,18 +319,13 @@ export class ReplayScene {
     return this.launch
   }
 
-  /** The tick a launch is about: its impact, or its closest approach */
-  static keyTick(launch: Launch) {
-    return launch.impact >= 0 ? launch.impact : Math.round(launch.closest?.tick ?? launch.end)
-  }
-
   /** Opens a missile: its whole flight, from just before the launch, stopping where it hits or passes */
   openLaunch(index: number, camera: CameraMode = 'missile') {
     this.selectLaunch(index)
     if (!this.launch) return
     this.clock.loop = null
     this.clock.seek(this.launch.start - TICK_RATE * 0.7)
-    this.clock.stopAt = ReplayScene.keyTick(this.launch)
+    this.clock.stopAt = launchKeyTick(this.launch)
     this.setCamera(camera, this.launch.owner)
     this.clock.play()
   }
@@ -339,7 +336,7 @@ export class ReplayScene {
     if (this.launch?.index !== index) this.selectLaunch(index)
     this.setCamera('impact', this.launch!.owner)
     this.clock.pause()
-    this.clock.seek(ReplayScene.keyTick(this.launch!))
+    this.clock.seek(launchKeyTick(this.launch!))
   }
 
   seekSeconds(seconds: number) {
@@ -476,6 +473,7 @@ export class ReplayScene {
     this.updateCamera(dtMs, jumped ? 0 : dt, jumped)
     this.updateVehicles(tick, jumped ? 0 : dt)
     this.updateSoldiers(tick)
+    this.updateMissileTrails(tick)
     this.analysis?.update(tick)
     if (this.effects) {
       // The motor's glow and the explosion hide the hit they come from: a selected missile is drawn by its analysis
@@ -723,6 +721,32 @@ export class ReplayScene {
     }
     view.plate?.root.remove()
     this.vehicles.delete(track)
+  }
+
+  /** The paths of the TV missiles in the air and just gone, in their crew's colour */
+  private updateMissileTrails(tick: number) {
+    const shown = this.settings.missileTrails && !this.frame.tv && !this.analysis
+    const launches = shown ? this.match.launches.filter((l) => l.kind === 'tv' && l.track && tick >= l.start && tick < l.end + MISSILE_TRAIL_TICKS) : []
+    for (const launch of launches) {
+      let trail = this.missileTrails.get(launch.index)
+      if (!trail) {
+        const team = launch.crew === null ? 0 : (this.match.rounds[launch.round]?.teams ?? [2, 1])[launch.crew]
+        trail = new Ribbon(teamColor(team), launch.track!.ticks.length + 1, { width: 2.2, fade: 0.6 })
+        this.missileTrails.set(launch.index, trail)
+        this.scene.add(trail.mesh)
+      }
+      trail.opacity = 0.8 * Math.min((launch.end + MISSILE_TRAIL_TICKS - tick) / TICK_RATE, 1)
+      const { ticks, pos } = launch.track!
+      const points: Vector3[] = []
+      for (let i = 0; i < ticks.length && ticks[i] <= Math.min(tick, launch.end); i++) points.push(new Vector3(pos[i * 3], pos[i * 3 + 1], -pos[i * 3 + 2]))
+      points.push(missilePose(launch, tick, this.world, _pose).position.clone())
+      trail.setPoints(points)
+    }
+    for (const [index, trail] of this.missileTrails) {
+      if (launches.some((l) => l.index === index)) continue
+      trail.dispose()
+      this.missileTrails.delete(index)
+    }
   }
 
   private updateSoldiers(tick: number) {
@@ -983,6 +1007,7 @@ export class ReplayScene {
     for (const [track, view] of [...this.vehicles]) this.removeVehicle(track, view)
     for (const mesh of this.soldiers.values()) (mesh.material as MeshLambertMaterial).dispose()
     this.soldierGeometry.dispose()
+    for (const trail of this.missileTrails.values()) trail.dispose()
     this.effects?.dispose()
     this.arena?.dispose()
     this.models?.dispose()

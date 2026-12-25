@@ -15,7 +15,7 @@ import {
   VIEW_MODES,
 } from '@/viewer/cameras'
 import { forwardOf } from '@/viewer/coords'
-import type { Launch } from './match'
+import { type Launch, launchKeyTick } from './match'
 import type { ProjectileTrack } from './types'
 import { type PlayerSample, type Pose, makePose, type ReplayWorld } from './world'
 
@@ -333,7 +333,7 @@ export class Rigs {
 
   /** Around where a missile hit or came closest */
   impact(launch: Launch, c: RigContext, out: Frame, turn = 0) {
-    const at = launch.impact >= 0 ? launch.impact : (launch.closest?.tick ?? launch.end)
+    const at = launchKeyTick(launch)
     missilePose(launch, at, c.world, a)
     let distance = 26
     const target = launch.closest?.root ?? launch.hitRoot

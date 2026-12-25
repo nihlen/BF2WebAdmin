@@ -267,7 +267,7 @@ export function buildMatch(replay: Replay): Match {
       if (collision) {
         // Tick k's sweep ends where the sample of tick k + 1 has the missile (viewer/scene.ts, missileSample)
         launch.impact = Math.min(collision.tick + 1, trace.firstTick + trace.length - 1)
-        const onTarget = collision.kind === 'object' && isHeli(collision.rootTemplate)
+        const onTarget = collision.kind === 'object' && isHeli(collision.rootTemplate) && ridersOf(replay, collision.root, trace.firstTick).some((id) => id !== owner && (crew === null || crewOf(id, trace.firstTick) !== crew))
         launch.hitRoot = collision.kind === 'object' ? collision.root : 0
         launch.outcome = collision.kind === 'terrain' ? 'terrain' : onTarget ? 'hit' : 'object'
       } else if (trace.outcome === 'terrain') launch.outcome = 'terrain'
@@ -332,6 +332,25 @@ export function buildMatch(replay: Replay): Match {
   return { crews, rounds, kills, launches, marks, dead, firstAction: rounds[0] ? Math.max(rounds[0].start - lead, replay.startTick) : firstFlight(replay) }
 }
 
+/** It passed the enemy this near without hitting: worth a look at the pass, not at where it ended */
+const NEAR_PASS = 20
+
+export const passedNear = (l: Launch) => l.outcome !== 'hit' && l.outcome !== 'kill' && l.closest !== null && l.closest.tested < NEAR_PASS && l.closest.tick > l.start + 5
+
+/** The tick a launch is about: its hit, or its closest approach, or where it ended */
+export function launchKeyTick(l: Launch) {
+  if (l.impact >= 0 && !passedNear(l)) return l.impact
+  return Math.round(l.closest?.tick ?? l.end)
+}
+
+/** The ids of the players in a vehicle at tick */
+function ridersOf(replay: Replay, root: number, tick: number) {
+  return replay.playerTracks.flatMap((p) => {
+    const i = presentAt(p.ticks, tick)
+    return i >= 0 && p.flags[i] & 1 && p.root[i] === root ? [p.id] : []
+  })
+}
+
 function firstFlight(replay: Replay) {
   let first = Infinity
   for (const v of replay.vehicles) if (isAttackHeli(v.template) && v.ticks.length > TICK_RATE) first = Math.min(first, v.ticks[0])
@@ -353,11 +372,8 @@ function closestApproach(replay: Replay, trace: MissileTrace, crewOf: (id: numbe
   trace.targets.forEach((target, index) => {
     if (!isHeli(target.template)) return
     // Only one the enemy flies: not the shooter's own, which the missile leaves at a metre, nor a parked one
-    const riders = replay.playerTracks.filter((p) => {
-      const i = presentAt(p.ticks, trace.firstTick)
-      return i >= 0 && p.root[i] === target.root
-    })
-    if (!riders.length || riders.some((p) => p.id === trace.shooter || (shooterCrew !== null && crewOf(p.id, trace.firstTick) === shooterCrew))) return
+    const riders = ridersOf(replay, target.root, trace.firstTick)
+    if (!riders.length || riders.some((id) => id === trace.shooter || (shooterCrew !== null && crewOf(id, trace.firstTick) === shooterCrew))) return
     const vehicle = vehicleTrackAt(replay, target.root, trace.firstTick)
     for (let k = 1; k < trace.length && trace.firstTick + k <= end; k++) {
       const tested = segmentApproach(trace.pos, k - 1, trace.pos, k, target.testedPos, k - 1, target.testedPos, k - 1)

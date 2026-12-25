@@ -59,7 +59,10 @@ export function Observed() {
       <span className="w-1" style={{ background: teamVar(team) }} />
       <span className="flex flex-col justify-center px-3 py-1.5">
         <span className="max-w-40 truncate text-[15px] leading-tight font-semibold">{shortName(o.name)}</span>
-        <span className="text-[11.5px] leading-tight text-[var(--dim)]">{o.view}</span>
+        <span className="text-[11.5px] leading-tight whitespace-nowrap text-[var(--dim)]">
+          {o.view}
+          {o.ping > 0 && `, ping ${o.ping}, lag ${o.lag} ms`}
+        </span>
       </span>
       <Reading value={o.speed} unit="km/h" />
       <Reading value={o.altitude} unit="m high" />

@@ -335,11 +335,11 @@ function Hud({ id }: { id: string }) {
   }, [scene, tv, settings.tvFilter])
 
   const close = () => setPanel(null)
-  const away = idle && playing && !panel
+  const away = settings.autoHide && idle && playing && !panel
   // Name plates and buttons do not take the canvas' drags: only the parts that need the pointer have it
   return (
     <div className={cn('pointer-events-none absolute inset-0 flex flex-col', away && 'cursor-none')} data-observed={player}>
-      <TvSight />
+      {settings.tvSight && <TvSight />}
       {!hidden && (
         <>
           <div className="absolute inset-x-0 top-0 flex justify-center">

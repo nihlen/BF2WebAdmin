@@ -70,6 +70,10 @@ public sealed class ReplayRecorder
     private bool _wantArmed;
     private (string Trigger, Guid? MatchId)? _startRequest;
     private readonly Dictionary<int, byte> _seats = new();
+    private Guid? _matchId;
+
+    /// <summary>The match whose recording somebody stopped by hand: its next rounds do not start one again.</summary>
+    private Guid? _declinedMatchId;
 
     public ReplayRecorder(GameServer server, ReplayStore? store, ILogger logger, TimeProvider time)
     {
@@ -146,6 +150,8 @@ public sealed class ReplayRecorder
                 Finish();
             }
 
+            if (trigger == "manual")
+                _declinedMatchId = null;
             _startRequest ??= (trigger, matchId);
             started = true;
         });
@@ -159,6 +165,8 @@ public sealed class ReplayRecorder
         Change(() =>
         {
             stopped = _recording != null || _startRequest != null;
+            if (stopped && !tail)
+                _declinedMatchId = _matchId;
             _startRequest = null;
             if (_recording is { } recording && tail)
                 recording.StopTick = _tick + TailTicks;
@@ -195,9 +203,15 @@ public sealed class ReplayRecorder
 
     public void OnRoundStart(Round round)
     {
+        bool declined;
         lock (_lock)
+        {
             _pendingRound = round;
-        if (AutoRecord)
+            _matchId = round.MatchId;
+            declined = round.MatchId is { } id && id == _declinedMatchId;
+        }
+
+        if (AutoRecord && !declined)
             Start("match", round.MatchId);
         lock (_lock)
             AddPendingRound();

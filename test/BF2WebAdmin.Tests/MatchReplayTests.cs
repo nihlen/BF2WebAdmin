@@ -342,6 +342,32 @@ public sealed class MatchReplayTests : IDisposable
     }
 
     [Fact]
+    public async Task AMatchStoppedByHandStaysStopped()
+    {
+        var server = await WithPlayerAsync(Store());
+        var tick = FirstTick;
+        Round first = MakeRound(server), again = MakeRound(server), other = MakeRound(server);
+        again.MatchId = first.MatchId;
+
+        server.Recorder.OnRoundStart(first);
+        await TickAsync(server, tick++);
+        Assert.True(server.Recorder.Stop());
+        server.Recorder.OnRoundStart(again);
+        await TickAsync(server, tick++);
+        Assert.Equal("idle", server.Recorder.Status.State);
+
+        // Somebody wants it after all, then the next match records on its own
+        Assert.True(server.Recorder.Start("manual"));
+        await TickAsync(server, tick++);
+        Assert.True(server.Recorder.Stop());
+        server.Recorder.OnRoundStart(other);
+        await TickAsync(server, tick++);
+        Assert.Equal("recording", server.Recorder.Status.State);
+        server.Recorder.OnClosed();
+        await server.Recorder.LastWrite;
+    }
+
+    [Fact]
     public async Task AManualRecordingOutlivesTheMatchAndTheOldestReplaysGo()
     {
         var store = Store(new ReplaySettings { MaxTotalMegabytes = 1 });

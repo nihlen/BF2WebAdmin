@@ -56,6 +56,8 @@ change of `ReplayFile.Version` and of `format.ts`.** The units are in the head (
 - **By hand**: `.demo start`, `.demo stop` and `.demo mark` (a bookmark) in game, or the web UI, on any server and in any
   game mode. `.demo` tells anyone whether the game is recorded. Such a recording goes on through matches and ends after
   `Replays:MaxManualMinutes` at the latest.
+- **Stopped by hand** holds for the rest of that match: its next rounds do not start a recording again. The next match
+  records on its own.
 
 While it records, the module also sends `Damage`, `ProjectileFired`/`ProjectileHit` and `WeaponFire` events. The modules
 and the live viewer see none of the difference: they get the same rates and projectiles as before.

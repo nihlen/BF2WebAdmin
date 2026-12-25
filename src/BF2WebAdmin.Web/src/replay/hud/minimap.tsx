@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { minimapUrl } from '@/lib/static-assets'
+import { minimapUrl, viewerAssets } from '@/lib/static-assets'
 import { teamColor } from '../colors'
 import { isAttackHeli } from '../match'
 import type { ReplayScene } from '../scene'
@@ -63,7 +63,13 @@ export function Minimap({ className }: { className?: string }) {
       paint()
     }
     image.onload = paint
-    image.src = minimapUrl(scene.replay.head.map)
+    // The arena has a small one; other maps have the PNG the rest of WebAdmin shows
+    const map = scene.replay.head.map.toLowerCase()
+    image.onerror = () => {
+      image.onerror = null
+      image.src = minimapUrl(map)
+    }
+    image.src = `${viewerAssets()}/arena/${map}/minimap.webp`
     const observer = new ResizeObserver(resize)
     observer.observe(canvas)
     resize()

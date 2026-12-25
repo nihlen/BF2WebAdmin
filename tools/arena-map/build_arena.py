@@ -492,6 +492,9 @@ class Builder:
             with open(os.path.join(out, name), "wb") as f:
                 f.write(data)
             self.meta["files"].append({"name": name, "bytes": len(data)})
+        # On its own: the player's minimap draws it as an image, where the one of static.nihlen.net is a PNG of 5 MB
+        minimap = os.path.join(out, "minimap.webp")
+        Image.open(f"{self.level}/client/Hud/Minimap/ingameMap.dds").convert("RGB").save(minimap, "WEBP", quality=70, method=6)
         self.meta["sections"] = self.pack.sections
         text = json.dumps(self.meta, separators=(",", ":"))
         with open(os.path.join(out, "arena.json"), "w") as f:
@@ -501,8 +504,8 @@ class Builder:
             groups[re.sub(r"\d+$", "", name)] += s["bytes"]
         for name, size in groups.most_common():
             print(f"  {name:16} {size / 1024:8.0f} kB")
-        total = sum(f["bytes"] for f in self.meta["files"]) + len(text)
-        print(", ".join(f"{f['name']} {f['bytes'] / 1e6:.2f} MB" for f in self.meta["files"]), f"arena.json {len(text) / 1e3:.0f} kB, total {total / 1e6:.2f} MB")
+        total = sum(f["bytes"] for f in self.meta["files"]) + len(text) + os.path.getsize(minimap)
+        print(", ".join(f"{f['name']} {f['bytes'] / 1e6:.2f} MB" for f in self.meta["files"]), f"arena.json {len(text) / 1e3:.0f} kB, minimap.webp {os.path.getsize(minimap) / 1e3:.0f} kB, total {total / 1e6:.2f} MB")
 
 
 def octahedral(n):

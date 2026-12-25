@@ -27,6 +27,7 @@ colours, the object templates, the files with their sizes and an index of the se
 |---|---|
 | `terrain.bin` | The heightmap (2 m) and the coarse land around it |
 | `objects.bin` | Vertices and indices of the objects (near and far level of detail) and roads, and the objects' places |
+| `minimap.webp` | The level's minimap, a pixel a metre |
 | `textures.bin` | WebP images: colour map, lightmaps, detail weights and textures, object textures and lightmaps, sky, waves, grass |
 
 Numbers are stored as differences, zigzag coded, split into byte planes and deflated (`pack.py`; `arena-pack.ts` reads

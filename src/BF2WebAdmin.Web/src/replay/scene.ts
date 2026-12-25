@@ -873,7 +873,7 @@ export class ReplayScene {
     match.kills.forEach((k, i) => {
       if (k.t <= tick && k.t > tick - 7 * TICK_RATE) kills.push(i)
     })
-    const chat = replay.events.flatMap((e) => (e.k === 'chat' && e.t <= tick && e.t > tick - 9 * TICK_RATE ? [{ t: e.t, name: plainText(e.name), text: plainText(e.text), team: world.playerAt(e.player, e.t)?.team ?? 0 }] : [])).slice(-5)
+    const chat = replay.events.flatMap((e, id) => (e.k === 'chat' && e.t <= tick && e.t > tick - 9 * TICK_RATE ? [{ id, name: plainText(e.name), text: plainText(e.text), team: world.playerAt(e.player, e.t)?.team ?? 0 }] : [])).slice(-5)
 
     const ended = match.rounds.findLast((r) => !r.open && r.end <= tick && tick < r.end + 5 * TICK_RATE)
     const banner = ended ? { round: ended.index, winner: ended.winner, weapon: match.kills.findLast((k) => k.round === ended.index)?.weapon ?? '' } : null

@@ -36,7 +36,7 @@ export function Chat() {
   return (
     <ul className="max-w-[300px] space-y-0.5 text-[13px] leading-snug" aria-label="Chat">
       {chat.map((c) => (
-        <li key={`${c.t}-${c.name}`} className="replay-in w-fit max-w-full rounded-sm bg-[var(--plate)] px-2 py-0.5 break-words">
+        <li key={c.id} className="replay-in w-fit max-w-full rounded-sm bg-[var(--plate)] px-2 py-0.5 break-words">
           <span className="font-semibold" style={{ color: teamVar(c.team) }}>
             {shortName(c.name)}
           </span>{' '}

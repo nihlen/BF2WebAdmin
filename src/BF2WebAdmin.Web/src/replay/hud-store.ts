@@ -43,7 +43,7 @@ export type HudState = {
   crews: [HudCrew, HudCrew] | null
   /** Indices into Match.kills, newest last */
   kills: number[]
-  chat: { t: number; name: string; text: string; team: number }[]
+  chat: { id: number; name: string; text: string; team: number }[]
   /** The round just won, for the banner */
   banner: { round: number; winner: CrewIndex | -1 | null; weapon: string } | null
   camera: CameraMode

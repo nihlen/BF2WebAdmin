@@ -22,6 +22,9 @@ public interface IGameServer
     /// <summary>The 3D viewer's feed: the last traced TV missiles and the vehicles' recent poses (a kill's replay).</summary>
     AdminChannel.ViewerFeed Viewer { get; }
 
+    /// <summary>Records matches into replay files (docs/replays.md).</summary>
+    Replays.ReplayRecorder Recorder { get; }
+
     ServerInfo ServerInfo { get; }
 
     /// <summary>The configured server id (Server.ServerId), also the module's adminServerId.</summary>

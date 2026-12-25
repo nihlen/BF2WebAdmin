@@ -1,0 +1,330 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using BF2WebAdmin.Common.Entities.Game;
+using BF2WebAdmin.Server.AdminChannel;
+using BF2WebAdmin.Server.Entities;
+using BF2WebAdmin.Server.Modules.Heli2v2;
+using BF2WebAdmin.Server.Replays;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Xunit;
+
+namespace BF2WebAdmin.Tests;
+
+/// <summary>Match replay files (Replays/): the coder, the segments, the recorder and the store.</summary>
+public sealed class MatchReplayTests : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "bf2r-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_directory))
+            Directory.Delete(_directory, recursive: true);
+    }
+
+    private ReplayStore Store(ReplaySettings? settings = null)
+    {
+        settings ??= new ReplaySettings();
+        settings.Directory = _directory;
+        return new ReplayStore(Options.Create(settings), NullLogger<ReplayStore>.Instance, TimeProvider.System);
+    }
+
+    private static GameServer Server(ReplayStore store) => new(new BF2WebAdmin.Server.ServerInfo { ServerId = "127.0.0.1:16569", IsTestServer = true },
+        IPAddress.Loopback, new ServiceCollection().AddLogging().AddSingleton(store).BuildServiceProvider(), CancellationToken.None);
+
+    // ---------------------------------------------------------------- the coder
+
+    [Fact]
+    public void IntegersOfEverySizeComeBack()
+    {
+        var random = new Random(1);
+        int[] values = [0, 1, -1, 2, -2, 3, 7, 8, -1000, 65535, 1 << 30, int.MaxValue, int.MinValue, int.MinValue + 1,
+            .. Enumerable.Range(0, 5000).Select(i => random.Next(int.MinValue, int.MaxValue) >> random.Next(32))];
+        var encoder = new RangeEncoder();
+        var model = new IntModel();
+        for (var i = 0; i < values.Length; i++)
+            encoder.Signed(model, i % 16, values[i]);
+        encoder.Raw(0x2A5, 10);
+
+        var decoder = new RangeDecoder(encoder.Finish());
+        model = new IntModel();
+        for (var i = 0; i < values.Length; i++)
+            Assert.Equal(values[i], decoder.Signed(model, i % 16, 0));
+        Assert.Equal(0x2A5u, decoder.Raw(0, 10));
+    }
+
+    public static TheoryData<int[]> Columns => new()
+    {
+        Array.Empty<int>(),
+        new[] { -7 },
+        Enumerable.Repeat(12345, 1800).ToArray(),
+        Enumerable.Range(0, 1800).Select(i => (int)(20000 * Math.Sin(i / 90.0))).ToArray(),
+        Enumerable.Range(0, 1800).Select(i => i % 600 == 0 ? int.MaxValue : i % 601 == 0 ? int.MinValue : i).ToArray(),
+    };
+
+    [Theory, MemberData(nameof(Columns))]
+    public void ColumnsComeBack(int[] column)
+    {
+        var encoder = new RangeEncoder();
+        encoder.Column(new IntModel(), [.. column]);
+        var decoded = new int[column.Length];
+        new RangeDecoder(encoder.Finish()).Column(new IntModel(), decoded);
+        Assert.Equal(column, decoded);
+    }
+
+    [Fact]
+    public void ASmoothColumnTakesFewBits()
+    {
+        var column = Enumerable.Range(0, 1800).Select(i => (int)(20000 * Math.Sin(i / 90.0))).ToArray();
+        var encoder = new RangeEncoder();
+        encoder.Column(new IntModel(), column);
+        Assert.InRange(encoder.Finish().Length, 1, 1800 * 3 / 8);
+    }
+
+    // ---------------------------------------------------------------- poses
+
+    [Fact]
+    public void ARotationInAVehiclesFrameComesBack()
+    {
+        var random = new Random(2);
+        Vec3 Rotation() => new(random.Next(-179, 180), random.Next(-85, 86), random.Next(-179, 180));
+        for (var i = 0; i < 500; i++)
+        {
+            var axes = ReplayPose.Axes(Rotation());
+            var world = Rotation();
+            var back = ReplayPose.Axes(ReplayPose.ToWorldRotation(axes, ReplayPose.ToLocalRotation(axes, world)));
+            var expected = ReplayPose.Axes(world);
+            Assert.InRange(Distance(back.Forward, expected.Forward) + Distance(back.Up, expected.Up) + Distance(back.Right, expected.Right), 0, 0.002);
+        }
+    }
+
+    [Theory]
+    [InlineData(0, 0, 0, 0, 0, 1)] // north is +z
+    [InlineData(90, 0, 0, 1, 0, 0)] // east is +x
+    [InlineData(0, 90, 0, 0, -1, 0)] // a positive pitch is nose down
+    public void TheForwardAxisFollowsTheWire(float yaw, float pitch, float roll, float x, float y, float z) =>
+        Assert.InRange(Distance(ReplayPose.Axes(new Vec3(yaw, pitch, roll)).Forward, new Vec3(x, y, z)), 0, 1e-5);
+
+    private static double Distance(Vec3 a, Vec3 b) => Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2) + Math.Pow(a.Z - b.Z, 2));
+
+    // ---------------------------------------------------------------- the recorder
+
+    private const uint Heli = 77, FirstTick = 5000;
+
+    private static Vec3 PositionAt(uint tick) => new(300 * MathF.Sin(tick / 100f), 200 + 20 * MathF.Sin(tick / 37f), 300 * MathF.Cos(tick / 100f));
+
+    // Turns through north over and over
+    private static Vec3 RotationAt(uint tick) => new((tick * 1.7f + 180) % 360 - 180, 10 * MathF.Sin(tick / 20f), 25 * MathF.Sin(tick / 15f));
+
+    private static AdminPlayerState Seated(uint tick) => new(1, 0, AdminPlayerState.LifeAlive, AdminPlayerState.FlagSeated, 50, Heli, 12, 1,
+        PositionAt(tick), RotationAt(tick), default, 1, AdminPlayerState.ViewInside, 90);
+
+    /// <summary>One tick's frames as the module sends them; the aim comes before the vehicles, which must not matter.</summary>
+    private static async Task TickAsync(GameServer server, uint tick)
+    {
+        var axes = ReplayPose.Axes(RotationAt(tick));
+        var camera = ReplayPose.ToWorld(axes, new Vec3(0, 1.5f, 4));
+        var p = PositionAt(tick);
+        var eye = new Vec3(p.X + camera.X, p.Y + camera.Y, p.Z + camera.Z);
+        await server.Applier.OnMessageAsync(null!, new PlayerStream(tick, tick / 30.0, [(3, Seated(tick))]));
+        await server.Applier.OnMessageAsync(null!, new AimStream(tick, tick / 30.0, [new AdminAimState(3, 3, eye, RotationAt(tick), eye, RotationAt(tick))]));
+        await server.Applier.OnMessageAsync(null!, new VehicleStream(tick, tick / 30.0,
+            [new AdminVehicleState(Heli, 12, "ahe_ah1z", 1, 0, p, RotationAt(tick), default, 0.75f, 2, 3)]));
+        await server.Applier.OnMessageAsync(null!, new ProjectileStream(tick, tick / 30.0, tick % 300 < 60
+            ? [new AdminProjectileState(0x10005, "hydra_70", 3, 1, 0, 0, new Vec3(tick % 300, 200, 5), default, default, 1)]
+            : []));
+    }
+
+    private static async Task<GameServer> WithPlayerAsync(ReplayStore store)
+    {
+        var server = Server(store);
+        var info = new AdminPlayerInfo(3, "gunner", AdminPlayerInfo.FlagConnected, 0, "", "", new AdminPlayerScore(0, 0, 0, 0, 0, -1), Seated(FirstTick));
+        await server.Applier.OnMessageAsync(null!, new Snapshot(1, 10, FirstTick - 1, 30, new AdminGameState(1, 3, -1, 100, 100, 10, 0, 0, 0), [info], [], [], []));
+        return server;
+    }
+
+    private static Round MakeRound(GameServer server) => new()
+    {
+        Id = Guid.NewGuid(), MatchId = Guid.NewGuid(), RoundStart = DateTime.UtcNow,
+        Players = [new RoundPlayer(server.Players.Single(), "team", Guid.NewGuid()) { TeamId = 1 }],
+    };
+
+    private (ReplayHead Head, List<ReplaySegment> Segments, List<JsonNode> Events, ReplayFoot? Foot) Read()
+    {
+        using var file = new FileStream(Directory.GetFiles(_directory, "*.bf2r", SearchOption.AllDirectories).Single(), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var chunks = ReplayFile.ReadChunks(file).ToList();
+        return (ReplayFile.ReadJson<ReplayHead>(chunks[0].Payload),
+            chunks.Where(c => c.Type == ReplayFile.Segment).Select(c => ReplaySegment.Decode(c.Payload)).ToList(),
+            chunks.Where(c => c.Type == ReplayFile.Events).SelectMany(c => ReplayFile.ReadJson<JsonArray>(c.Payload)).Select(e => e!).ToList(),
+            chunks.Where(c => c.Type == ReplayFile.Foot).Select(c => ReplayFile.ReadJson<ReplayFoot>(c.Payload)).SingleOrDefault());
+    }
+
+    [Fact]
+    public async Task ARecordedMatchHasEveryTickToTheCentimetre()
+    {
+        var store = Store();
+        var server = await WithPlayerAsync(store);
+        var round = MakeRound(server);
+        var tick = FirstTick;
+
+        await TickAsync(server, tick++);
+        Assert.False(server.Recorder.IsActive);
+        server.Recorder.Arm();
+        Assert.Equal("armed", server.Recorder.Status.State);
+        // Ten seconds of ready lines; the last twenty would be kept
+        var firstRecorded = tick;
+        for (; tick < firstRecorded + 300; tick++)
+            await TickAsync(server, tick);
+
+        server.Recorder.OnRoundStart(round);
+        for (; tick < firstRecorded + 4000; tick++)
+        {
+            await TickAsync(server, tick);
+            if (tick % 10 == 0)
+                await server.Applier.OnMessageAsync(null!, new EvWeaponFire(1, tick, 3, Heli, "ahe_gun", "ahe_bullet", 2, PositionAt(tick), new Vec3(0, 0, 900)));
+        }
+
+        await server.Applier.OnMessageAsync(null!, new EvKill(2, tick, 3, -1, KillKind.NoAttacker, "", 1, Heli, "ahe_ah1z", default, 0, 0, "", default, []));
+        round.WinningTeamId = 2;
+        server.Recorder.OnRoundEnd(round);
+        server.Recorder.OnMatchEnd();
+        for (var end = tick + 400; tick < end; tick++)
+            await TickAsync(server, tick);
+        await server.Recorder.LastWrite;
+
+        Assert.Equal("idle", server.Recorder.Status.State);
+        var (head, segments, events, foot) = Read();
+        Assert.Equal(firstRecorded, head.StartTick);
+        Assert.Equal(round.MatchId, head.MatchId);
+
+        // Every tick is there once, across segments, and so is the pose
+        var vehicles = segments.SelectMany(s => s[ReplayTrackKind.Vehicle]).ToList();
+        Assert.Equal(Enumerable.Range((int)head.StartTick, vehicles.Sum(v => v.Count)), vehicles.SelectMany(v => v.Ticks));
+        Assert.InRange(vehicles.Sum(v => v.Count), 3999, 4300);
+        foreach (var v in vehicles)
+            for (var i = 0; i < v.Count; i++)
+            {
+                var expected = PositionAt((uint)v.Ticks[i]);
+                Assert.InRange(Distance(new Vec3(v.Columns[0][i] / 200f, v.Columns[1][i] / 200f, v.Columns[2][i] / 200f), expected), 0, 0.005);
+                Assert.InRange(Distance(ReplayPose.Axes(new Vec3(v.Columns[3][i] / 100f, v.Columns[4][i] / 100f, v.Columns[5][i] / 100f)).Forward,
+                    ReplayPose.Axes(RotationAt((uint)v.Ticks[i])).Forward), 0, 0.001);
+                Assert.Equal(750, v.Columns[6][i]);
+            }
+
+        // The camera is in the helicopter's frame, so it stands still there
+        var aims = segments.SelectMany(s => s[ReplayTrackKind.Aim]).ToList();
+        Assert.All(aims, a =>
+        {
+            Assert.All(a.Columns[0], relative => Assert.Equal(1, relative));
+            Assert.All(a.Columns[2], x => Assert.InRange(x, -2, 2));
+            Assert.All(a.Columns[3], y => Assert.InRange(y, 298, 302));
+            Assert.All(a.Columns[4], z => Assert.InRange(z, 798, 802));
+        });
+
+        Assert.Equal(370, segments.SelectMany(s => s[ReplayTrackKind.Shot]).Sum(s => s.Count));
+        Assert.All(segments.SelectMany(s => s[ReplayTrackKind.Shot]), s => Assert.All(s.Columns[1], relative => Assert.Equal(1, relative)));
+        Assert.Contains(segments, s => s.Strings.Contains("hydra_70"));
+
+        Assert.Equal(["join", "roundStart", "kill", "roundEnd"], events.Select(e => (string)e["k"]!));
+        var recordedRound = Assert.Single(foot!.Rounds);
+        Assert.Equal((2, 1), (recordedRound.Winner, recordedRound.Number));
+        Assert.Equal(1, Assert.Single(recordedRound.Players).Seat);
+        Assert.DoesNotContain("name:", Assert.Single(foot.Players).Hash);
+
+        var summary = Assert.Single(store.List());
+        Assert.NotNull(summary.EndedAt);
+        // A store that starts now finds the same in the file
+        Assert.Equal(summary.DurationSeconds, Assert.Single(Store().List()).DurationSeconds);
+    }
+
+    [Fact]
+    public async Task AMissilesTestedPosesComeBack()
+    {
+        var store = Store();
+        var server = await WithPlayerAsync(store);
+        server.Recorder.Start("manual");
+        var tick = FirstTick;
+        for (; tick < FirstTick + 100; tick++)
+            await TickAsync(server, tick);
+        await server.Applier.OnMessageAsync(null!, new EvProjectileCollision(1, FirstTick + 70, 1852, "agm114_hellfire_tv", 3, EvProjectileCollision.KindObject,
+            EvProjectileCollision.FlagRewound, 1799, 0, "ahe_z10", "tail", -1, new Vec3(1, 2, 3), default, default, 0, 0.1f, default, default, default, default));
+        await server.Applier.OnMessageAsync(null!, new EvProjectileTrace(1, FirstTick + 90, 1852, "agm114_hellfire_tv", 3, FirstTick + 40, 2,
+            [new AdminTraceTarget(1799, "ahe_z10")],
+            [.. Enumerable.Range(0, 40).Select(k => new AdminTraceSample(new Vec3(0, 100, 4 * k), default, 0.15f,
+                [new AdminTracePose(default, default, new Vec3(3, 100, 14 + k), new Vec3(178 + k, 0, 0))]))]));
+        await TickAsync(server, tick);
+        Assert.True(server.Recorder.Stop());
+        await server.Recorder.LastWrite;
+
+        var (_, segments, events, _) = Read();
+        var target = Assert.Single(segments.SelectMany(s => s[ReplayTrackKind.TraceTarget]));
+        Assert.Equal((14 + 39) * 200, target.Columns[2][39]);
+        Assert.Equal((178 + 39) * 100, target.Columns[3][39]);
+        Assert.Equal("hit", (string)events.Single(e => (string)e["k"]! == "trace")["outcome"]!);
+    }
+
+    [Fact]
+    public async Task AFileThatWasCutOffIsFinishedAtTheNextStart()
+    {
+        var store = Store();
+        var server = await WithPlayerAsync(store);
+        server.Recorder.Start("manual");
+        for (var tick = FirstTick; tick < FirstTick + 2000; tick++)
+            await TickAsync(server, tick);
+        server.Recorder.Stop();
+        await server.Recorder.LastWrite;
+        var path = Directory.GetFiles(_directory, "*.bf2r", SearchOption.AllDirectories).Single();
+        var whole = Assert.Single(store.List());
+
+        // Without the foot, and with half of the last segment
+        var bytes = File.ReadAllBytes(path);
+        using (var file = File.OpenRead(path))
+        {
+            var last = ReplayFile.ReadChunks(file).Last(c => c.Type == ReplayFile.Segment);
+            bytes = bytes[..(int)(last.Offset + 12 + last.Payload.Length / 2)];
+        }
+
+        File.WriteAllBytes(path, bytes);
+        var repaired = Assert.Single(Store().List());
+        Assert.Equal(whole.Id, repaired.Id);
+        Assert.Equal("gunner", Assert.Single(repaired.Players).Name);
+        Assert.InRange(repaired.DurationSeconds, 59, whole.DurationSeconds);
+        using var again = File.OpenRead(path);
+        Assert.NotNull(ReplayFile.ReadEnds(again));
+    }
+
+    [Fact]
+    public async Task AManualRecordingOutlivesTheMatchAndTheOldestReplaysGo()
+    {
+        var store = Store(new ReplaySettings { MaxTotalMegabytes = 1 });
+        var server = await WithPlayerAsync(store);
+        Assert.True(server.Recorder.Start("manual"));
+        for (var tick = FirstTick; tick < FirstTick + 50; tick++)
+            await TickAsync(server, tick);
+        Assert.False(server.Recorder.Start("manual"));
+        server.Recorder.OnMatchEnd();
+        for (var tick = FirstTick + 50; tick < FirstTick + 400; tick++)
+            await TickAsync(server, tick);
+        Assert.Equal("recording", server.Recorder.Status.State);
+        Assert.True(server.Recorder.Mark("nice"));
+
+        // The link closes: the file is finished
+        server.Recorder.OnClosed();
+        await server.Recorder.LastWrite;
+        Assert.Equal("nice", (string)Read().Events.Last()["label"]!);
+
+        var replay = Assert.Single(store.List());
+        store.Settings.MaxAgeDays = 1;
+        store.ApplyLimits();
+        Assert.Single(store.List());
+        Assert.True(store.Delete(replay.Id));
+        Assert.Empty(Directory.GetFiles(_directory, "*.bf2r", SearchOption.AllDirectories));
+    }
+}

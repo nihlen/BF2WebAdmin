@@ -13,6 +13,8 @@ public interface IServerHubClient
 {
     // All clients
     Task ServerUpdateEvent(Events.ServerUpdateEvent e);
+    /// <summary>A server's recorder was armed, started or stopped, or finished writing a replay.</summary>
+    Task RecordingEvent(string serverId, Replays.RecordingDto recording);
     Task ServerRemoveEvent(Events.ServerRemoveEvent e);
 
     // Clients subscribed to the server

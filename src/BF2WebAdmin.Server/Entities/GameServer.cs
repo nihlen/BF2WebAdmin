@@ -8,6 +8,7 @@ using BF2WebAdmin.Server.AdminChannel;
 using BF2WebAdmin.Server.Builder;
 using BF2WebAdmin.Server.Constants;
 using BF2WebAdmin.Server.Hubs;
+using BF2WebAdmin.Server.Replays;
 using BF2WebAdmin.Server.Communication.DTOs;
 using Microsoft.AspNetCore.SignalR;
 
@@ -104,6 +105,9 @@ public class GameServer : IGameServer
             _globalServices.GetService<MissileArchive>());
         if (_viewers != null)
             _viewers.ActiveChanged += OnViewersChanged;
+        Recorder = new ReplayRecorder(this, _globalServices.GetService<ReplayStore>(), _logger, _globalServices.GetService<TimeProvider>() ?? TimeProvider.System);
+        Recorder.ActiveChanged += Applier.Resubscribe;
+        Recorder.StateChanged += OnRecordingChanged;
         Builder = new MapBuilder(this, _globalServices, _globalServices.GetService<IHubContext<ServerHub, IServerHubClient>>(),
             _globalServices.GetRequiredService<ILogger<MapBuilder>>(), _cancellationToken);
     }
@@ -125,11 +129,22 @@ public class GameServer : IGameServer
     {
         if (_viewers != null)
             _viewers.ActiveChanged -= OnViewersChanged;
+        Recorder.OnClosed();
         _lifetime.Cancel();
     }
 
     /// <summary>The 3D viewer's frames and the last traced missiles.</summary>
     public ViewerFeed Viewer { get; }
+
+    /// <summary>Records matches into replay files (docs/replays.md).</summary>
+    public ReplayRecorder Recorder { get; }
+
+    private void OnRecordingChanged()
+    {
+        var hub = _globalServices.GetService<IHubContext<ServerHub, IServerHubClient>>();
+        if (hub != null)
+            _ = hub.Clients.All.RecordingEvent(Id, Recorder.Status);
+    }
 
     /// <summary>The objects, spawn points and helipads built on the running map (the web map builder and the .o commands).</summary>
     public MapBuilder Builder { get; }

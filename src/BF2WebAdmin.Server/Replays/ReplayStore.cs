@@ -1,0 +1,180 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.Options;
+
+namespace BF2WebAdmin.Server.Replays;
+
+/// <summary>Configuration section "Replays".</summary>
+public sealed class ReplaySettings
+{
+    /// <summary>Where the files go, a folder per month. Relative to the working directory; in a container it belongs on a volume.</summary>
+    public string Directory { get; set; } = "Replays";
+
+    /// <summary>Record every 2v2 match on its own.</summary>
+    public bool AutoRecord { get; set; } = true;
+
+    /// <summary>Delete replays older than this many days; 0 keeps them.</summary>
+    public int MaxAgeDays { get; set; }
+
+    /// <summary>Delete the oldest replays when all together are larger than this many megabytes; 0 is no limit.</summary>
+    public int MaxTotalMegabytes { get; set; }
+
+    /// <summary>A manual recording that nobody stops ends after this many minutes.</summary>
+    public int MaxManualMinutes { get; set; } = 240;
+}
+
+/// <summary>
+/// The replay files on disk. There is no database: at startup it reads the ends of every file (a file that was cut off is
+/// finished first) and keeps the summaries in memory.
+/// </summary>
+public sealed class ReplayStore(IOptions<ReplaySettings> settings, ILogger<ReplayStore> logger, TimeProvider timeProvider)
+{
+    private sealed record Entry(string Path, ReplaySummary Summary);
+
+    private readonly ConcurrentDictionary<string, Entry> _replays = new();
+    private readonly Lock _scanLock = new();
+    private bool _scanned;
+
+    public ReplaySettings Settings => settings.Value;
+
+    public string Root => Path.GetFullPath(settings.Value.Directory);
+
+    /// <summary>All replays, newest first, running recordings included.</summary>
+    public IReadOnlyList<ReplaySummary> List()
+    {
+        Scan();
+        return _replays.Values.Select(e => e.Summary).OrderByDescending(s => s.StartedAt).ToArray();
+    }
+
+    public ReplaySummary? Get(string id)
+    {
+        Scan();
+        return _replays.GetValueOrDefault(id)?.Summary;
+    }
+
+    /// <summary>The file, readable while it is still written. Its name is safe for a download.</summary>
+    public (FileStream Stream, string Name)? Open(string id)
+    {
+        Scan();
+        if (!_replays.TryGetValue(id, out var entry))
+            return null;
+        try
+        {
+            return (new FileStream(entry.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), Path.GetFileName(entry.Path));
+        }
+        catch (IOException) when (!File.Exists(entry.Path))
+        {
+            _replays.TryRemove(id, out _);
+            return null;
+        }
+    }
+
+    /// <summary>Deletes a finished replay; false when there is none or it is still being recorded.</summary>
+    public bool Delete(string id)
+    {
+        Scan();
+        if (!_replays.TryGetValue(id, out var entry) || entry.Summary.EndedAt == null)
+            return false;
+        File.Delete(entry.Path);
+        return _replays.TryRemove(id, out _);
+    }
+
+    /// <summary>A new file for a recording. The recorder calls <see cref="Update"/> as it grows.</summary>
+    public FileStream Create(ReplayHead head)
+    {
+        Scan();
+        var folder = Path.Combine(Root, head.StartedAt.ToString("yyyy-MM"));
+        Directory.CreateDirectory(folder);
+        var map = string.Concat(head.Map.Where(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'));
+        var path = Path.Combine(folder, $"{head.StartedAt.UtcDateTime:yyyyMMdd-HHmmss}_{map}_{head.Id}{ReplayFile.Extension}");
+        var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
+        _replays[head.Id] = new Entry(path, ReplaySummary.From(head, new ReplayFoot(head.StartTick, [], []), 0, ended: false));
+        return file;
+    }
+
+    public void Update(ReplayHead head, ReplayFoot foot, long size, bool ended)
+    {
+        if (_replays.TryGetValue(head.Id, out var entry))
+            _replays[head.Id] = entry with { Summary = ReplaySummary.From(head, foot, size, ended) };
+        if (ended)
+            ApplyLimits();
+    }
+
+    /// <summary>A recording that came to nothing: its file goes too.</summary>
+    public void Discard(string id)
+    {
+        if (_replays.TryRemove(id, out var entry))
+            File.Delete(entry.Path);
+    }
+
+    private void Scan()
+    {
+        if (Volatile.Read(ref _scanned))
+            return;
+
+        lock (_scanLock)
+        {
+            if (_scanned)
+                return;
+
+            if (Directory.Exists(Root))
+                foreach (var path in Directory.EnumerateFiles(Root, "*" + ReplayFile.Extension, SearchOption.AllDirectories))
+                    try
+                    {
+                        Add(path);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Could not read the replay {Path}", path);
+                    }
+
+            Volatile.Write(ref _scanned, true);
+        }
+    }
+
+    private void Add(string path)
+    {
+        (ReplayHead Head, ReplayFoot Foot)? ends;
+        long size;
+        using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        {
+            ends = ReplayFile.ReadEnds(file);
+            size = file.Length;
+        }
+
+        if (ends == null)
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+            ends = ReplayFile.Repair(file);
+            size = file.Length;
+            logger.LogInformation(ends == null ? "The replay {Path} has nothing in it" : "Finished the replay {Path}, which was cut off", path);
+        }
+
+        if (ends is var (head, foot))
+            _replays.TryAdd(head.Id, new Entry(path, ReplaySummary.From(head, foot, size, ended: true)));
+    }
+
+    /// <summary>Deletes what is older or more than the settings allow, oldest first.</summary>
+    public void ApplyLimits()
+    {
+        var ended = List().Where(s => s.EndedAt != null).ToList();
+        var total = ended.Sum(s => s.SizeBytes);
+        for (var i = ended.Count - 1; i >= 0; i--)
+        {
+            var tooOld = Settings.MaxAgeDays > 0 && ended[i].EndedAt < timeProvider.GetUtcNow().AddDays(-Settings.MaxAgeDays);
+            var tooMuch = Settings.MaxTotalMegabytes > 0 && total > (long)Settings.MaxTotalMegabytes << 20;
+            if (!tooOld && !tooMuch)
+                break;
+            try
+            {
+                if (Delete(ended[i].Id))
+                    logger.LogInformation("Deleted the replay {Id} of {StartedAt} ({Reason})", ended[i].Id, ended[i].StartedAt,
+                        tooOld ? "older than Replays:MaxAgeDays" : "over Replays:MaxTotalMegabytes");
+                total -= ended[i].SizeBytes;
+            }
+            catch (IOException ex)
+            {
+                logger.LogWarning(ex, "Could not delete the replay {Id}", ended[i].Id);
+            }
+        }
+    }
+}

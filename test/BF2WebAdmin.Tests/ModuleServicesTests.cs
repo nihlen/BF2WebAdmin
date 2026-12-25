@@ -78,7 +78,7 @@ public class ModuleServicesTests
         var modules = ModManager.ModuleTypesFor([]);
 
         Assert.Equal(
-            new[] { typeof(BF2Module), typeof(AdminModule), typeof(ServerControlModule), typeof(FunModule) }.OrderBy(t => t.Name),
+            new[] { typeof(BF2Module), typeof(AdminModule), typeof(ServerControlModule), typeof(FunModule), typeof(DemoModule) }.OrderBy(t => t.Name),
             modules.Where(t => t == typeof(BF2Module) || t.GetCustomAttribute<LoadedWithAttribute>()?.Module == typeof(BF2Module)).OrderBy(t => t.Name));
         Assert.DoesNotContain("FunModule", ModuleResolver.AllModuleNames);
     }

@@ -5,6 +5,7 @@ using BF2WebAdmin.Server.Entities;
 using BF2WebAdmin.Server.Communication;
 using BF2WebAdmin.Server.Communication.DTOs;
 using BF2WebAdmin.Server.Metrics;
+using BF2WebAdmin.Server.Replays;
 
 namespace BF2WebAdmin.Server.AdminChannel;
 
@@ -66,21 +67,28 @@ public class AdminStateApplier : IAdminSessionHandler
                 await _server.ScriptRunner.OnListAsync(session, list, time);
                 break;
             case PlayerStream stream:
+                _server.Recorder.OnFrame(stream);
                 _server.Viewer.OnPlayers(stream);
                 if (Due(ref _nextPlayerTick, stream.Tick, TrackerRate))
                     await ApplyPlayerStreamAsync(stream, time);
                 break;
             case VehicleStream stream:
+                _server.Recorder.OnFrame(stream);
                 _server.Viewer.OnVehicles(stream);
                 if (Due(ref _nextVehicleTick, stream.Tick, 1))
                     ApplyVehicles(stream.Vehicles);
                 break;
             case ProjectileStream stream:
+                _server.Recorder.OnFrame(stream);
+                // A recording has the rockets too; the viewer and the modules only know the TV missiles
+                if (!stream.Projectiles.All(IsTracked))
+                    stream = stream with { Projectiles = stream.Projectiles.Where(IsTracked).ToArray() };
                 _server.Viewer.OnProjectiles(stream);
                 if (Due(ref _nextProjectileTick, stream.Tick, TrackerRate))
                     await ApplyProjectileStreamAsync(stream, time);
                 break;
             case AimStream stream:
+                _server.Recorder.OnFrame(stream);
                 _server.Viewer.OnAims(stream);
                 break;
             case GameStream stream:
@@ -88,14 +96,19 @@ public class AdminStateApplier : IAdminSessionHandler
                 break;
             case AdminEvent e:
                 await ApplyEventAsync(e, time);
+                _server.Recorder.OnEvent(e);
                 break;
         }
     }
+
+    private static bool IsTracked(AdminProjectileState p) => TrackedProjectiles.Contains(p.Template, StringComparer.OrdinalIgnoreCase);
 
     public async ValueTask OnClosedAsync(AdminSession session)
     {
         _server.DetachSession(session);
         await _server.ScriptRunner.OnSessionClosedAsync(session, DateTimeOffset.UtcNow);
+        if (_server.Session == null)
+            _server.Recorder.OnClosed();
         if (_server.Session == null)
             await _server.UpdateSocketStateAsync(SocketState.Disconnected, DateTimeOffset.UtcNow);
     }
@@ -181,20 +194,40 @@ public class AdminStateApplier : IAdminSessionHandler
 
     /// <summary>
     /// The position streams: at the tracker rate (vehicles at 1 Hz), or at 30 Hz with the aim stream while a 3D viewer is
-    /// open. Called again when the tracker interval changes or a viewer opens or closes.
+    /// open or a match is recorded. Called again when the tracker interval changes, a viewer opens or closes or a recording
+    /// starts or ends.
     /// </summary>
     private void SubscribeStreams(AdminSession session)
     {
-        var viewer = _server.Viewer.IsActive;
+        var recorder = _server.Recorder.IsActive;
+        var viewer = _server.Viewer.IsActive || recorder;
         var rate = viewer ? (byte)30 : TrackerRate;
         session.Fire(id => new Subscribe(id, AdminStream.Players, rate, []));
-        session.Fire(id => new Subscribe(id, AdminStream.Projectiles, rate, TrackedProjectiles));
+        session.Fire(id => new Subscribe(id, AdminStream.Projectiles, rate, recorder ? ReplayRecorder.Projectiles : TrackedProjectiles));
         session.Fire(id => new Subscribe(id, AdminStream.Vehicles, viewer ? (byte)30 : (byte)1, []));
         if (viewer)
             session.Fire(id => new Subscribe(id, AdminStream.Aim, 30, []));
         else
             session.Fire(id => new Unsubscribe(id, AdminStream.Aim));
+
+        // Hits, rockets' ends and shots are only for recordings
+        if (recorder)
+        {
+            session.Fire(id => new Subscribe(id, AdminStream.Damage, 0, []));
+            session.Fire(id => new Subscribe(id, AdminStream.ProjectileEvents, 0, ReplayRecorder.Projectiles));
+            session.Fire(id => new Subscribe(id, AdminStream.WeaponFire, 0, []));
+        }
+        else if (_recorderEvents)
+        {
+            session.Fire(id => new Unsubscribe(id, AdminStream.Damage));
+            session.Fire(id => new Unsubscribe(id, AdminStream.ProjectileEvents));
+            session.Fire(id => new Unsubscribe(id, AdminStream.WeaponFire));
+        }
+
+        _recorderEvents = recorder;
     }
+
+    private bool _recorderEvents;
 
     /// <summary>Subscribes the position streams again on the current link, at the rates <see cref="SubscribeStreams"/> picks.</summary>
     public void Resubscribe()
@@ -684,8 +717,8 @@ public class AdminStateApplier : IAdminSessionHandler
                 await _server.PublishAsync(new VoteResultEvent(ev.RequestId, ev.Outcome, ev.Yes, ev.No, ev.Voters, time));
                 break;
 
-            case EvDamage or EvProjectileFired or EvProjectileHit:
-                // Opt-in streams 16 and 17; WebAdmin does not subscribe to them
+            case EvDamage or EvProjectileFired or EvProjectileHit or EvWeaponFire:
+                // Opt-in streams 16 to 18: only for the recorder
                 break;
         }
     }

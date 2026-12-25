@@ -15,6 +15,7 @@ using BF2WebAdmin.Server.Entities;
 using BF2WebAdmin.Server.Hubs;
 using BF2WebAdmin.Server.Modules;
 using BF2WebAdmin.Server.Modules.Heli2v2;
+using BF2WebAdmin.Server.Replays;
 using BF2WebAdmin.Server.Services;
 using BF2WebAdmin.Server.Communication;
 using BF2WebAdmin.Server.Communication.DTOs;
@@ -113,6 +114,9 @@ public static class ApiEndpoints
         servers.MapGet("/{serverId}/missiles", GetMissiles);
         servers.MapGet("/{serverId}/missiles/{key:int}", GetMissile);
         servers.MapBuilderEndpoints();
+        servers.MapRecordingEndpoints();
+
+        api.MapGroup("/replays").WithTags("Replays").RequireAuthorization(AdminPolicy).MapReplayEndpoints();
 
         // The saved layouts for other sites (BF2v2's offline editor)
         api.MapGroup("/layouts").WithTags("Layouts").RequireAuthorization(AdminPolicy).MapLayoutEndpoints();

@@ -20,6 +20,8 @@ export interface ReplayHead {
   matchId: string | null
   team1: string
   team2: string
+  /** How many of the file's units make a metre, a degree, full health and 1 m/s; the decoded tracks are in those already */
+  scale?: { position: number; rotation: number; health: number; velocity: number }
 }
 
 export interface ReplayPlayer {

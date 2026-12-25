@@ -116,6 +116,8 @@ const parts = {
     await scene(page, (r) => { const k = r.match.kills[0].t; r.clock.setSpeed(8); r.clock.loop = { from: k - 400, to: k + 80 }; r.clock.seek(k - 400); r.clock.play(); window.__loops = 0; r.onClock.add((e) => e === 'loop' && window.__loops++) })
     const fast = page.waitForEvent('download', { timeout: 15_000 })
     await page.evaluate(() => (window.__loops = 0))
+    // The controls hide when the mouse rests
+    await page.mouse.move(700, 500)
     await page.getByRole('button', { name: 'Save the A-B loop as a video' }).click()
     await fast
     const loops = await page.evaluate(() => window.__loops)
@@ -133,14 +135,14 @@ const parts = {
     check('the URL follows a pause', /tick=1[56]\d\d(\.\d+)?&player=3&cam=chase&paused=1/.test(page.url()), page.url())
     // A link to a hit: the very tick, standing still, with both boxes of the target
     const hit = await scene(page, (r) => { const l = r.match.launches.find((x) => x.outcome === 'kill'); r.inspectLaunch(l.index); return { index: l.index, tick: l.impact } })
-    await page.waitForTimeout(700)
+    await page.waitForURL(/shot=/)
     const link = page.url()
     await page.goto('about:blank')
     await page.goto(link)
     await ready(page)
     await page.waitForTimeout(400)
-    const opened = await scene(page, (r) => ({ index: r.selectedLaunch?.index, tick: r.clock.tick, playing: r.clock.playing, boxes: r.analysis.targets.filter((t) => t.testedGhost.visible && t.currentGhost.visible).length, hull: r.selectedLaunch?.closest?.hull, tested: r.selectedLaunch?.closest?.tested }))
-    check('a link to a hit opens at it, paused', opened.index === hit.index && opened.tick === hit.tick && !opened.playing && opened.boxes === 1 && opened.hull && opened.tested === 0, `${link} ${JSON.stringify(opened)}`)
+    const opened = await scene(page, (r) => ({ camera: r.cameraMode, index: r.selectedLaunch?.index, tick: r.clock.tick, playing: r.clock.playing, boxes: r.analysis.targets.filter((t) => t.testedGhost.visible && t.currentGhost.visible).length, hull: r.selectedLaunch?.closest?.hull, tested: r.selectedLaunch?.closest?.tested }))
+    check('a link to a hit opens at it, paused', opened.camera === 'impact' && opened.index === hit.index && opened.tick === hit.tick && !opened.playing && opened.boxes === 1 && opened.hull && opened.tested === 0, `${link} ${JSON.stringify(opened)}`)
     await shot(page, 'link-to-hit')
     await page.goto(`${args.base}/replays/nothing-here`)
     await page.getByText('This replay could not be opened').waitFor({ timeout: 10_000 }).then(() => check('a missing replay says so', true), () => check('a missing replay says so', false))

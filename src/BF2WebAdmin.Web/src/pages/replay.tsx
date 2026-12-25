@@ -127,7 +127,8 @@ function LoadError({ error }: { error: unknown }) {
 function restoreFromUrl(scene: ReplayScene) {
   const { tick, player, camera, shot, paused } = readUrlState(location.search)
   if (tick !== null) scene.clock.seek(scene.replay.startTick + tick)
-  const mode = cameras.find((c) => c.mode === camera)?.mode
+  // The camera around a hit has no button of its own
+  const mode = camera === 'impact' ? camera : cameras.find((c) => c.mode === camera)?.mode
   if (mode || player >= 0) scene.setCamera(mode ?? 'pov', player)
   if (shot !== null && scene.match.launches[shot]) scene.selectLaunch(shot)
   scene.startPaused = paused

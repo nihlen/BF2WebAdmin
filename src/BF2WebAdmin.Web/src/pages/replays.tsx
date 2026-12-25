@@ -173,7 +173,7 @@ function ReplayRow({ replay }: { replay: ReplaySummary }) {
         <span className="block font-medium">{mapTitle(replay.map)}</span>
         <span className="block truncate text-xs text-muted-foreground" title={replay.serverName}>{replay.serverName}</span>
       </span>
-      <span className="ml-auto shrink-0 text-right text-sm tabular-nums">
+      <span className="ml-auto shrink-0 text-right text-sm tabular-nums md:w-40">
         {recording ? (
           <span className="flex items-center justify-end gap-1.5 font-medium text-red-400">
             <span className="size-2 animate-pulse rounded-full bg-current" />

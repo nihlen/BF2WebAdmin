@@ -30,6 +30,8 @@ export function makeGhost(source: Object3D, color: string, opacity: number) {
   const material = new MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.45, transparent: true, opacity, depthWrite: false })
   const hidden: Object3D[] = []
   ghost.traverse((o) => {
+    // A turning rotor's blur is a square card with a round picture: in one flat colour it is a big square
+    if (o.name.endsWith('_blur')) hidden.push(o)
     const mesh = o as Mesh
     if (!mesh.isMesh) {
       if ((o as { isSprite?: boolean }).isSprite || (o as { isPoints?: boolean }).isPoints) hidden.push(o)

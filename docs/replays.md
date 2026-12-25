@@ -65,7 +65,7 @@ While it records, the module also sends `Damage`, `ProjectileFired`/`ProjectileH
 and the live viewer see none of the difference: they get the same rates and projectiles as before.
 
 A minute is written when it is over. When WebAdmin stops it finishes the files; after a crash the store finishes a
-cut-off file at the next start, which then lacks at most the last minute.
+cut-off file at the next start, which then lacks at most the last minute (one that ended in its first minute is deleted: it holds nothing).
 
 ### What it costs
 

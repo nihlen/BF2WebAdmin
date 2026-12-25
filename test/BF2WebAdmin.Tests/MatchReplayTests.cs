@@ -441,6 +441,27 @@ public sealed class MatchReplayTests : IDisposable
     }
 
     [Fact]
+    public async Task AFileWithOnlyAHeadGoesAndOthersStay()
+    {
+        Directory.CreateDirectory(_directory);
+        var server = await WithPlayerAsync(Store());
+        server.Recorder.Start("manual");
+        await TickAsync(server, FirstTick);
+        server.Recorder.Stop();
+        await server.Recorder.LastWrite;
+        var whole = Directory.GetFiles(_directory, "*.bf2r", SearchOption.AllDirectories).Single();
+        var bytes = await File.ReadAllBytesAsync(whole);
+        await File.WriteAllBytesAsync(Path.Combine(_directory, "head.bf2r"), bytes[..(8 + 12 + BitConverter.ToInt32(bytes, 12))]);
+        bytes[4] = 9;
+        await File.WriteAllBytesAsync(Path.Combine(_directory, "newer.bf2r"), bytes);
+        await File.WriteAllTextAsync(Path.Combine(_directory, "other.bf2r"), "not a replay");
+
+        Assert.Single(Store().List());
+        Assert.Equal(["newer.bf2r", "other.bf2r", Path.GetFileName(whole)],
+            Directory.GetFiles(_directory, "*.bf2r", SearchOption.AllDirectories).Select(Path.GetFileName).OrderDescending().OrderBy(n => char.IsDigit(n![0])).ThenBy(n => n));
+    }
+
+    [Fact]
     public async Task ADiskThatFailsEndsTheRecordingOnly()
     {
         // A file where the folder should be

@@ -181,9 +181,15 @@ public sealed class ReplayStore(IOptions<ReplaySettings> settings, ILogger<Repla
         if (ends == null)
         {
             // Alone: a second WebAdmin on the same folder may still be writing it
-            using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-            ends = ReplayFile.Repair(file);
-            size = file.Length;
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                ends = ReplayFile.Repair(file);
+                size = file.Length;
+            }
+
+            // Stopped in its first minute: a head and nothing else
+            if (ends == null && size < 4096)
+                File.Delete(path);
             logger.LogInformation(ends == null ? "The replay {Path} has nothing in it" : "Finished the replay {Path}, which was cut off", path);
         }
 

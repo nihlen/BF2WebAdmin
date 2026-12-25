@@ -6,7 +6,7 @@ import { errorMessage } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { isSpectatorMoveKey, SPECTATOR_KEYS } from '@/viewer/keys'
-import { LOCAL_ID, NoLocalReplayError, openReplay } from '@/replay/api'
+import { LOCAL_ID, NoLocalReplayError, openReplay, useGrowingReplay } from '@/replay/api'
 import type { CameraMode } from '@/replay/cameras'
 import { formatTicks, mapTitle } from '@/replay/format-text'
 import { SceneContext, useHudState, useScene } from '@/replay/hud/context'
@@ -26,11 +26,12 @@ type Loading = { replay: number; map: number; models: number; title: string }
 /** The replay player: the whole window, with nothing of the admin UI around it */
 export function ReplayPage() {
   const { replayId } = useParams({ strict: false }) as { replayId: string }
-  // Another replay is another player: everything of the old one goes
-  return <Player key={replayId} id={replayId} />
+  // Another replay, or the same one grown, is another player: everything of the old one goes
+  const [loads, setLoads] = useState(0)
+  return <Player key={`${replayId} ${loads}`} id={replayId} onReload={() => setLoads((n) => n + 1)} />
 }
 
-function Player({ id }: { id: string }) {
+function Player({ id, onReload }: { id: string; onReload: () => void }) {
   const container = useRef<HTMLDivElement>(null)
   const [scene, setScene] = useState<ReplayScene | null>(null)
   const [loading, setLoading] = useState<Loading>({ replay: 0, map: 0, models: 0, title: '' })
@@ -79,7 +80,7 @@ function Player({ id }: { id: string }) {
       <div ref={container} className="absolute inset-0 isolate" />
       {scene && ready && (
         <SceneContext value={scene}>
-          <Hud id={id} />
+          <Hud id={id} onReload={onReload} />
         </SceneContext>
       )}
       {error !== null ? <LoadError error={error} /> : !ready && <LoadingScreen loading={loading} />}
@@ -152,7 +153,29 @@ function download(blob: Blob, name: string) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-function Hud({ id }: { id: string }) {
+/** While the match is still recorded: the minutes that came since the file was read, a click away */
+function MoreRecorded({ id, onReload }: { id: string; onReload: () => void }) {
+  const scene = useScene()
+  const { replay } = scene
+  const { data } = useGrowingReplay(id, !replay.foot)
+  if (replay.foot || !data) return null
+  const seconds = Math.round(data.durationSeconds - (replay.endTick - replay.startTick) / TICK_RATE)
+  if (seconds < 5) return data.endedAt ? null : <span className="self-start text-[12.5px] text-white/70 [text-shadow:0_1px_3px_#000]">Still recording</span>
+  return (
+    <button
+      type="button"
+      className="replay-btn pointer-events-auto self-start bg-[var(--plate)]"
+      onClick={() => {
+        history.replaceState(history.state, '', stateUrl(scene))
+        onReload()
+      }}
+    >
+      {formatTicks(seconds * TICK_RATE)} more recorded: load
+    </button>
+  )
+}
+
+function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   const scene = useScene()
   const navigate = useNavigate()
   const settings = useSettings()
@@ -357,6 +380,7 @@ function Hud({ id }: { id: string }) {
               </button>
               <span className="text-[13px] font-medium text-white/85 [text-shadow:0_1px_3px_#000] max-xl:hidden">{mapTitle(replay.head.map)}</span>
             </div>
+            <MoreRecorded id={id} onReload={onReload} />
             {settings.minimap && <Minimap className="pointer-events-auto replay-minimap cursor-pointer rounded-md ring-1 ring-white/12" />}
           </div>
 

@@ -62,6 +62,16 @@ export function useDeleteReplay() {
   })
 }
 
+/** A recording that still runs, for its new minutes: its summary every 10 seconds until it has ended */
+export const useGrowingReplay = (id: string, growing: boolean) =>
+  useQuery({
+    queryKey: ['replay', id],
+    queryFn: () => json<ReplaySummary>(`/api/replays/${encodeURIComponent(id)}`),
+    enabled: growing && id !== LOCAL_ID && !isMockId(id),
+    retry: false,
+    refetchInterval: (q) => (q.state.data?.endedAt ? false : 10_000),
+  })
+
 export const replayFileUrl = (id: string) => `/api/replays/${encodeURIComponent(id)}/file`
 
 const recordingQuery = (serverId: string) =>

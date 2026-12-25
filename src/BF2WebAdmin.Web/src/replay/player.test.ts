@@ -1,13 +1,14 @@
-// Tests of the player's pure parts: node --test test/replay.test.ts
+// Tests of the player's pure parts: npm test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Quaternion, Vector3 } from 'three'
-import { PlaybackClock } from '../src/replay/clock.ts'
-import { launchPriority, planShots, shotAt } from '../src/replay/director.ts'
-import { buildMatch, roundIndexAt, scoreAt } from '../src/replay/match.ts'
-import { createMockReplay } from '../src/replay/mock.ts'
-import { computeStats } from '../src/replay/stats.ts'
-import { indexAt, presentAt, samplePosition, sampleRotation, sampleVelocity } from '../src/replay/track.ts'
+import { PlaybackClock } from './clock.ts'
+import { launchPriority, planShots, shotAt } from './director.ts'
+import { buildMatch, launchKeyTick, passedNear, roundIndexAt, scoreAt } from './match.ts'
+import { createMockReplay } from './mock.ts'
+import { launchText, plainText } from './format-text.ts'
+import { computeStats } from './stats.ts'
+import { indexAt, presentAt, samplePosition, sampleRotation, sampleVelocity } from './track.ts'
 
 const replay = createMockReplay()
 const match = buildMatch(replay)
@@ -100,6 +101,32 @@ test('every kill has its missile, and both victims are one kill', () => {
     assert.equal(match.launches[kill.launch].outcome, 'kill')
   }
   for (const launch of match.launches) if (launch.trace) assert.ok(launch.closest && launch.closest.tested >= 0)
+})
+
+test('a missile is shown at its hit, or where it passed the enemy', () => {
+  const hit = match.launches.find((l) => l.kind === 'tv' && l.outcome === 'kill')!
+  assert.equal(passedNear(hit), false)
+  assert.equal(launchKeyTick(hit), hit.impact)
+  const near = { ...hit, outcome: 'terrain' as const, closest: { ...hit.closest!, tick: hit.start + 40.4, tested: 1.13 } }
+  assert.equal(launchKeyTick(near), Math.round(hit.start + 40.4))
+  assert.equal(launchText(near, match, replay), 'Passed 1.1 m from the hull')
+  assert.equal(launchKeyTick({ ...near, closest: { ...near.closest, tested: 90 } }), hit.impact)
+})
+
+test('a helicopter without an enemy in it is an object', () => {
+  const parked = structuredClone(replay)
+  const hit = match.launches.find((l) => l.kind === 'tv' && l.outcome === 'kill')!
+  const root = hit.closest!.root
+  // Its crew walks: nobody is in the helicopter the missile hits
+  for (const p of parked.playerTracks) for (let i = 0; i < p.ticks.length; i++) if (p.root[i] === root) p.flags[i] &= ~1
+  parked.events = parked.events.filter((e) => e.k !== 'kill')
+  const launch = buildMatch(parked).launches[hit.index]
+  assert.equal(launch.outcome, 'object')
+  assert.equal(launch.closest, null)
+})
+
+test('chat loses the colour and font codes of the game', () => {
+  assert.equal(plainText('\u00a7C1001Red\u00a7C1001 \u00a73big'), 'Red big')
 })
 
 test('crews are followed when the teams swap', () => {

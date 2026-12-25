@@ -36,6 +36,33 @@ run the server (`http://localhost:5001`) and `npm run dev`.
 Page URLs write server ids `ip:port` as `1-2-3-4_16567` (`src/lib/server-id.ts`): a dot in the last path segment would
 look like a file to the server's fallback route.
 
+## The replay player
+
+`/replays` lists the recorded matches (`src/pages/replays.tsx`); `/replays/<id>` plays one over the whole window
+(`src/pages/replay.tsx`). The file, its recorder and the web API are in [docs/replays.md](../../docs/replays.md).
+
+| In `src/replay/` | What |
+|---|---|
+| `match.ts`, `stats.ts`, `director.ts` | What a recording says, computed once when it opens: crews (followed when the teams swap), rounds, kills, what became of every missile; the statistics; the auto-director's shot list |
+| `clock.ts`, `track.ts`, `world.ts` | The tick shown (speed, loop, dead time, instant replay) and the world at a tick, blended between the samples |
+| `scene.ts` | The engine: it runs its own frame loop outside React and publishes the HUD's state about 12 times a second (`hud-store.ts`) |
+| `cameras.ts` | A rig per camera, from the replay at a tick; they stay in front of walls and pick a side with a clear view |
+| `analysis.ts` | A missile's hit or miss: red where the helicopter was, blue where the server tested its hull |
+| `hud/` | The broadcast graphics, the timeline and the panels |
+| `arena*.ts`, `helis.ts`, `effects.ts` | The map, the helicopters, and tracers, smoke and explosions |
+
+The pure files (the first two rows) import with `.ts` and without `@/`, so `npm test` runs them in Node. In development
+`/replays/mock` is a made-up match with lag, and `/replays?mock` a list of them; neither needs a server or a file.
+
+```powershell
+npm test
+node scripts/replay-shots.mjs --out <dir> [--file match.bf2r] [--only name,name] [--perf]   # pictures, frame times
+node scripts/replay-check.mjs --out <dir> --file match.bf2r                                  # uses the pages like a visitor
+node scripts/replay-soak.mjs --file match.bf2r                                               # plays it all, watches the memory
+```
+
+The scripts need a dev server on port 5188 (`UI_FIXTURES=1`, see below).
+
 ## Build
 
 `npm run build` type-checks and builds into `dist`. `dotnet publish` of the server does this and publishes `dist` as

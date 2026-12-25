@@ -112,7 +112,7 @@ export function Controls({
           {(s.loop || s.loopStart) && <span>{s.loop ? 'A-B' : 'A'}</span>}
         </Btn>
 
-        <div role="radiogroup" aria-label="Camera" className="mx-auto flex min-w-0 items-center gap-0.5 max-xl:hidden">
+        <div role="radiogroup" aria-label="Camera" className="mx-auto flex min-w-0 items-center gap-0.5 max-[1359px]:hidden">
           {cameras.map(({ mode, label, key, icon: Icon, title }) => (
             <button
               key={mode}
@@ -130,7 +130,7 @@ export function Controls({
           ))}
         </div>
         <select
-          className="replay-btn mx-auto appearance-none bg-white/8 text-center xl:hidden [&>option]:bg-[#141821]"
+          className="replay-btn mx-auto appearance-none bg-white/8 text-center min-[1360px]:hidden [&>option]:bg-[#141821]"
           aria-label="Camera"
           value={s.camera}
           onChange={(e) => {

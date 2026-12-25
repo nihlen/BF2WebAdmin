@@ -388,7 +388,7 @@ function Hud({ id }: { id: string }) {
           </div>
 
           {(panel === 'missiles' || panel === 'view') && (
-            <div data-replay-panel className="absolute top-14 right-3 bottom-[270px] max-[1500px]:top-24 flex flex-col items-end max-sm:inset-x-2 max-sm:top-[72px] max-sm:bottom-[190px]">
+            <div data-replay-panel className="absolute top-14 right-3 bottom-[270px] max-[1500px]:top-24 flex flex-col items-end max-sm:inset-x-2 max-sm:top-auto max-sm:bottom-[146px] max-sm:max-h-[52svh]">
               {panel === 'missiles' ? <MissilePanel onClose={close} /> : <ViewPanel onClose={close} />}
             </div>
           )}

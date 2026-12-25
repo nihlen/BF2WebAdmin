@@ -42,12 +42,13 @@ export function MissilePanel({ onClose }: { onClose: () => void }) {
   const hits = tv.filter((l) => l.outcome === 'hit' || l.outcome === 'kill').length
 
   return (
-    <PanelFrame title="TV missiles" onClose={onClose} className="w-[300px] max-sm:w-full">
-      <p className="px-3 pb-2 text-[12.5px] text-[var(--dim)]">
+    <PanelFrame title="TV missiles" onClose={() => (selected !== null && window.innerWidth < 640 ? scene.selectLaunch(null) : onClose())} className="w-[300px] max-sm:w-full">
+      <p className={cn('px-3 pb-2 text-[12.5px] text-[var(--dim)]', selected !== null && 'max-sm:hidden')}>
         {tv.length === 0 ? 'No TV missile was fired in this recording.' : `${hits} of ${tv.length} hit. Pick one to see where the server tested it.`}
       </p>
       {selected !== null && match.launches[selected] && <LaunchCard launch={match.launches[selected]} />}
-      <div className="replay-scroll min-h-0 flex-1 overflow-y-auto pb-1.5">
+      {/* On a phone the picked missile takes the list's place: closing it brings the list back */}
+      <div className={cn('replay-scroll min-h-0 flex-1 overflow-y-auto pb-1.5', selected !== null && 'max-sm:hidden')}>
         {groups.map(([round, launches]) => (
           <div key={round}>
             <h3 className="sticky top-0 bg-[rgb(9_11_15/.96)] px-3 py-1 text-[12px] font-semibold text-white/60">{round < 0 ? 'Between rounds' : `Round ${match.rounds[round].number}`}</h3>
@@ -177,7 +178,7 @@ export function StatsPanel({ onClose }: { onClose: () => void }) {
   const score = match.rounds.at(-1)?.after ?? [0, 0]
   const share = (hits: number, shots: number) => (shots ? `${hits}/${shots}` : '0')
   const cell = 'px-2 py-1.5 text-right'
-  const table = 'w-full text-[13px] [&_tbody_tr]:border-t [&_tbody_tr]:border-white/8 [&_th]:px-2 [&_th]:py-1 [&_th]:text-right [&_th]:text-[12px] [&_th]:font-medium [&_th]:text-white/55'
+  const table = 'w-full whitespace-nowrap text-[13px] [&_tbody_tr]:border-t [&_tbody_tr]:border-white/8 [&_th]:px-2 [&_th]:py-1 [&_th]:text-right [&_th]:text-[12px] [&_th]:font-medium [&_th]:text-white/55'
 
   return (
     <PanelFrame title={`${mapTitle(replay.head.map)}: ${match.crews[0].name} ${score[0]}, ${match.crews[1].name} ${score[1]}`} onClose={onClose} className="max-h-full w-[880px] max-w-full">

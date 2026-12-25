@@ -134,7 +134,10 @@ export async function openReplay(id: string, signal: AbortSignal, onProgress: (s
   if (isMockId(id)) {
     const { createMockReplay } = await import('./mock')
     onProgress(1)
-    return createMockReplay()
+    const replay = createMockReplay()
+    // mock-<map>: the same match on another map
+    if (id.startsWith('mock-') && !/^mock-\d+$/.test(id)) replay.head.map = id.slice(5)
+    return replay
   }
   let bytes: Uint8Array
   if (id === LOCAL_ID) {

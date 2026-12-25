@@ -115,8 +115,10 @@ export function Minimap({ className }: { className?: string }) {
           c.stroke()
         }
         c.globalAlpha = 1
-        const x = X(track.pos[i * 3])
-        const y = Y(track.pos[i * 3 + 2])
+        // Outside the part shown, at its edge
+        const edge = (v: number) => Math.min(Math.max(v, 6 * unit), size - 6 * unit)
+        const x = edge(X(track.pos[i * 3]))
+        const y = edge(Y(track.pos[i * 3 + 2]))
         c.save()
         c.translate(x, y)
         if (track.id === observed) {

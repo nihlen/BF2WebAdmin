@@ -178,6 +178,7 @@ export class ReplayScene {
       console.warn('[replay] helicopter hitboxes not available', e)
       return new Map() as HitboxSet
     })
+    const { background } = this.scene
     const [arena, models] = await Promise.allSettled([
       loadArena(this.replay.head.map, this.scene, this.renderer, report('map'), signal),
       loadModels(this.renderer, report('models'), signal),
@@ -195,6 +196,8 @@ export class ReplayScene {
     this.hitboxes = await hitboxes
     if (this.disposed) return
     this.arena.setQuality(this.settings.quality)
+    // A map without models has no sky: the haze's colour
+    if (this.scene.background === background && this.scene.fog) this.scene.background = this.scene.fog.color
     this.spectator.minHeight = this.arena.seaLevel + 2
     this.effects = new Effects(this.scene, this.models)
     this.effects.setTerrain((x, z) => this.heightAt(x, z), this.arena.seaLevel)

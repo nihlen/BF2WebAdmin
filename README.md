@@ -18,6 +18,8 @@ The game servers run OpenBF2 with its server extension, which dials WebAdmin's a
   * channel for player join/leave messages
   * channel integration with ingame chat and administration through commands
   * bot showing game status and players online in the sidebar
+* Match replays: every 2v2 match is recorded to a small file and played in the browser, with cameras, statistics and the
+  hitboxes of every TV missile ([docs/replays.md](docs/replays.md))
 * Custom modules can be enabled based on the server group
   * Heli 2v2 module with score tracking and QoL improvements
   * Chopper Mayhem module with base protection

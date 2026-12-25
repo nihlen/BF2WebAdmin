@@ -198,7 +198,7 @@ function addDamage(material: MeshStandardMaterial, damage: { value: number }) {
   material.customProgramCacheKey = () => 'burn'
 }
 
-const OUTLINE_PIXELS = 1.6
+const OUTLINE_PIXELS = 2.4
 /** The silhouette shows where something hides the helicopter from this far (metres) in front of it: its own parts don't */
 const SILHOUETTE_BIAS = 9
 
@@ -234,7 +234,7 @@ function outlineMaterial(silhouette: boolean) {
   return new ShaderMaterial({
     vertexShader: outlineVertex,
     fragmentShader: outlineFragment,
-    uniforms: { uGrow: { value: 0 }, uBias: { value: silhouette ? SILHOUETTE_BIAS : 0 }, uColor: { value: new Color() }, uOpacity: { value: silhouette ? 0.5 : 0.95 } },
+    uniforms: { uGrow: { value: 0 }, uBias: { value: silhouette ? SILHOUETTE_BIAS : -1.5 }, uColor: { value: new Color() }, uOpacity: { value: silhouette ? 0.5 : 0.95 } },
     transparent: true,
     depthWrite: false,
     side: silhouette ? FrontSide : BackSide,
@@ -269,6 +269,8 @@ class ArenaHeli implements HeliModel {
   private readonly damage = { value: 0 }
   private readonly outline = outlineMaterial(false)
   private readonly silhouette = outlineMaterial(true)
+  /** Hides the outline where it is seen through the canopy or between the helicopter's parts: only the depth of the hull */
+  private readonly mask = new MeshBasicMaterial({ colorWrite: false, transparent: true })
   private readonly overlays: Mesh[] = []
   private readonly root: Object3D
   private readonly short: string
@@ -308,6 +310,12 @@ class ArenaHeli implements HeliModel {
       hull.traverse((o) => {
         const mesh = o as Mesh
         if (!mesh.isMesh) return
+        const mask = new Mesh(mesh.geometry, this.mask)
+        mask.userData.sharedGeometry = true
+        mask.renderOrder = 19
+        mask.visible = false
+        this.overlays.push(mask)
+        this.group.add(mask)
         for (const material of [this.outline, this.silhouette]) {
           const overlay = new Mesh(mesh.geometry, material)
           overlay.userData.sharedGeometry = true
@@ -335,11 +343,11 @@ class ArenaHeli implements HeliModel {
     if (name === 'glass') {
       material = new MeshPhysicalMaterial({ color: '#10181c', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.42, envMap: env, envMapIntensity: 1.1, side: FrontSide, depthWrite: false })
     } else if (name.endsWith('_blur')) {
-      material = new MeshBasicMaterial({ map: textures.get(`${name}.webp`), color: '#8c9196', transparent: true, depthWrite: false, side: DoubleSide })
+      material = new MeshBasicMaterial({ map: textures.get(`${name}.webp`), color: '#8c9196', opacity: 0.8, transparent: true, depthWrite: false, side: DoubleSide })
     } else if (name === 'hull') {
       material = new MeshBasicMaterial()
     } else {
-      const standard = new MeshStandardMaterial({ roughness: 0.75, metalness: 0, envMap: env, envMapIntensity: 0.7 })
+      const standard = new MeshStandardMaterial({ roughness: 0.75, metalness: 0, envMap: env, envMapIntensity: 1 })
       if (name === 'weapons') standard.map = textures.get('weapons_c.webp')
       else if (name.endsWith('_cockpit')) standard.map = textures.get(`${name}.webp`)
       else {
@@ -469,6 +477,7 @@ class ArenaHeli implements HeliModel {
   dispose() {
     this.group.removeFromParent()
     for (const material of this.materials.values()) material.dispose()
+    this.mask.dispose()
     this.outline.dispose()
     this.silhouette.dispose()
   }

@@ -75,7 +75,9 @@ class Mesh:
         for mt in entry["materials"]:
             if not mt["inum"]:
                 continue
-            idx = self.m["indices"][mt["istart"]:mt["istart"] + mt["inum"]] + mt["vstart"]
+            # The vertex normals say the triangles are counter-clockwise in the game's left-handed frame; the mirror to
+            # glTF's turns them, so they are turned back here
+            idx = (self.m["indices"][mt["istart"]:mt["istart"] + mt["inum"]] + mt["vstart"]).reshape(-1, 3)[:, ::-1].ravel()
             used, tris = np.unique(idx, return_inverse=True)
             out.append((
                 kind_of(mt), self.m["positions"][used].astype(float), self.normals[used],

@@ -255,7 +255,7 @@ function openRoundEnd(replay: Replay, round: ReplayRound, last: number) {
   }
   // Not before both crews were there: the round can start a moment before they spawn
   let begun = false
-  for (let tick = round.startTick; tick < last; tick += 3) {
+  for (let tick = Math.max(round.startTick, replay.startTick); tick < last; tick += 3) {
     const standing = sides.map((ids) => ids.some((id) => alive(id, tick)))
     if (standing[0] && standing[1]) begun = true
     else if (begun) return tick

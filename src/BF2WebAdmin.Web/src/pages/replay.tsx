@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { isSpectatorMoveKey, SPECTATOR_KEYS } from '@/viewer/keys'
 import { LOCAL_ID, NoLocalReplayError, openReplay, useGrowingReplay } from '@/replay/api'
 import type { CameraMode } from '@/replay/cameras'
+import type { ClockEvent } from '@/replay/clock'
 import { formatTicks, mapTitle } from '@/replay/format-text'
 import { SceneContext, useHudState, useScene } from '@/replay/hud/context'
 import { cameras, Controls, type Panel } from '@/replay/hud/controls'
@@ -19,6 +20,7 @@ import { RoundBanner, Scoreboard } from '@/replay/hud/scoreboard'
 import { ReplayScene } from '@/replay/scene'
 import { getSettings, subscribeSettings, updateSettings, useSettings } from '@/replay/settings'
 import { TICK_RATE } from '@/replay/types'
+import { readUrlState, writeUrlState } from '@/replay/url-state'
 import '@/replay/replay.css'
 
 type Loading = { replay: number; map: number; models: number; title: string }
@@ -120,25 +122,21 @@ function LoadError({ error }: { error: unknown }) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The state in the URL: ?t=<seconds>&player=<id>&cam=<camera>&shot=<missile>
+// The state in the URL (replay/url-state.ts)
 
 function restoreFromUrl(scene: ReplayScene) {
-  const query = new URLSearchParams(location.search)
-  const t = Number(query.get('t'))
-  if (query.has('t') && Number.isFinite(t)) scene.clock.seek(scene.replay.startTick + t * TICK_RATE)
-  const player = query.has('player') ? Number(query.get('player')) : -1
-  const mode = cameras.find((c) => c.mode === query.get('cam'))?.mode
+  const { tick, player, camera, shot, paused } = readUrlState(location.search)
+  if (tick !== null) scene.clock.seek(scene.replay.startTick + tick)
+  const mode = cameras.find((c) => c.mode === camera)?.mode
   if (mode || player >= 0) scene.setCamera(mode ?? 'pov', player)
-  const shot = query.get('shot')
-  if (shot !== null && scene.match.launches[Number(shot)]) scene.selectLaunch(Number(shot))
+  if (shot !== null && scene.match.launches[shot]) scene.selectLaunch(shot)
+  scene.startPaused = paused
 }
 
 function stateUrl(scene: ReplayScene) {
-  const query = new URLSearchParams()
-  query.set('t', ((scene.clock.tick - scene.replay.startTick) / TICK_RATE).toFixed(1))
-  if (scene.playerId >= 0) query.set('player', `${scene.playerId}`)
-  query.set('cam', scene.cameraMode)
-  if (scene.selectedLaunch) query.set('shot', `${scene.selectedLaunch.index}`)
+  const query = writeUrlState({
+    tick: scene.clock.tick - scene.replay.startTick, player: scene.playerId, camera: scene.cameraMode, shot: scene.selectedLaunch?.index ?? null, paused: !scene.clock.playing,
+  })
   return `${location.origin}${location.pathname}?${query}`
 }
 
@@ -185,7 +183,9 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   const [fullscreen, setFullscreen] = useState(false)
   const [clipping, setClipping] = useState(false)
   const recorder = useRef<MediaRecorder | null>(null)
-  const { playing, camera, tv, player } = useHudState((s) => ({ playing: s.playing, camera: s.camera, tv: s.tv, player: s.observed?.id ?? -1 }))
+  const { playing, camera, tv, player, launch, still } = useHudState((s) => ({
+    playing: s.playing, camera: s.camera, tv: s.tv, player: s.observed?.id ?? -1, launch: s.launch, still: s.playing ? -1 : s.tick,
+  }))
   const { replay, match } = scene
 
   const fileName = `${replay.head.map}-${match.crews.map((c) => c.name).join('-')}`.replace(/[^\w-]+/g, '_')
@@ -195,7 +195,7 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
     if (id === LOCAL_ID) return
     const timer = setTimeout(() => history.replaceState(history.state, '', stateUrl(scene)), 400)
     return () => clearTimeout(timer)
-  }, [scene, playing, camera, id])
+  }, [scene, playing, camera, launch, still, id])
 
   const toggleFullscreen = useCallback(() => {
     if (document.fullscreenElement) void document.exitFullscreen()
@@ -253,12 +253,15 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
     const media = new MediaRecorder(scene.canvas.captureStream(60), { mimeType: type, videoBitsPerSecond: 16_000_000 })
     const chunks: Blob[] = []
     const range = { ...loop }
-    const watch = (tick: number) => {
-      if (tick >= range.to - 1 && media.state === 'recording') media.stop()
-    }
+    // The clock jumps back at the loop's end within a frame: its event says so at any speed. Without the loop (cleared,
+    // or left by a seek) the clip ends too
+    const stop = () => media.state === 'recording' && media.stop()
+    const watch = (tick: number) => void ((tick >= range.to || !scene.clock.loop) && stop())
+    const loops = (event: ClockEvent) => void (event === 'loop' && stop())
     media.ondataavailable = (e) => e.data.size && chunks.push(e.data)
     media.onstop = () => {
       scene.onFrame.delete(watch)
+      scene.onClock.delete(loops)
       for (const track of media.stream.getTracks()) track.stop()
       recorder.current = null
       setClipping(false)
@@ -270,6 +273,7 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
     recorder.current = media
     setClipping(true)
     scene.onFrame.add(watch)
+    scene.onClock.add(loops)
   }
   useEffect(() => () => void (recorder.current?.state === 'recording' && recorder.current.stop()), [])
 

@@ -23,7 +23,7 @@ import { disposeTree } from '@/viewer/world'
 import { MissileAnalysis } from './analysis'
 import { type Arena, loadArena } from './arena'
 import { applyFrame, type CameraMode, type Frame, makeFrame, missilePose, OrbitInput, type RigContext, Rigs } from './cameras'
-import { PlaybackClock } from './clock'
+import { type ClockEvent, PlaybackClock } from './clock'
 import { PARTS_COLOR, teamColor, TESTED_COLOR } from './colors'
 import { planShots, type Shot, shotAt } from './director'
 import { Effects } from './effects'
@@ -84,6 +84,10 @@ export class ReplayScene {
   onLost: () => void = () => {}
   /** Called on every rendered frame with the tick shown */
   readonly onFrame = new Set<(tick: number) => void>()
+  /** Called on every event of the clock */
+  readonly onClock = new Set<(event: ClockEvent) => void>()
+  /** Stand still when it is loaded: a link to a moment */
+  startPaused = false
 
   private readonly container: HTMLElement
   private readonly renderer: WebGLRenderer
@@ -141,6 +145,7 @@ export class ReplayScene {
     this.clock.onEvent = (event) => {
       if (event === 'seek' || event === 'loop' || event === 'skip' || event === 'replayEnd') this.jumped = true
       this.lastHud = 0
+      for (const listener of [...this.onClock]) listener(event)
     }
 
     this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
@@ -222,7 +227,7 @@ export class ReplayScene {
     if (this.disposed) return
     this.lastTime = performance.now()
     this.jumped = true
-    this.clock.play()
+    if (!this.startPaused) this.clock.play()
     this.frameHandle = requestAnimationFrame(this.animate)
   }
 
@@ -1045,6 +1050,7 @@ export class ReplayScene {
     this.renderer.domElement.remove()
     this.plates.remove()
     this.onFrame.clear()
+    this.onClock.clear()
   }
 }
 

@@ -1,3 +1,5 @@
+import { ReplayFormatError } from './format-error.ts'
+import { readEvents, readFoot, readHead } from './format-json.ts'
 import { bf2ToLocalFrame, composePosition, composeVector } from './pose.ts'
 import type {
   AimTrack,
@@ -7,12 +9,12 @@ import type {
   Replay,
   ReplayEvent,
   ReplayFoot,
-  ReplayHead,
   ReplayPlayer,
   ReplayRound,
   ShotTrack,
   VehicleTrack,
 } from './types.ts'
+import { TICK_RATE } from './types.ts'
 
 // Reads a .bf2r replay file (docs/replays.md). The segments are decoded by the same steps as the recorder's coder,
 // BF2WebAdmin.Server/Replays/SymbolCoder.cs and ReplaySegment.cs: a change there is a change here.
@@ -38,10 +40,22 @@ const TRACE_TARGET = 6
 
 /** Samples of a projectile further apart than this are two flights: the server reuses ids */
 const MAX_GAP = 4
-/** More entries than a track or a name has in a minute: a damaged or made-up file, before it takes all the memory */
-const MAX_ENTRIES = 1_000_000
 
-export class ReplayFormatError extends Error {}
+// More than any recording has: a damaged or made-up file is refused before it takes all the memory or time. A segment is a
+// minute long, a recording at most some hours
+const MAX_SEGMENT_TICKS = 10 * 60 * TICK_RATE
+const MAX_TICKS = 24 * 60 * 60 * TICK_RATE
+/** Tracks of one kind, or strings, in a segment */
+const MAX_TRACKS = 5000
+const MAX_STRING = 10_000
+/** Values of all tracks in a segment: 64 players in a crowded minute have 4 million */
+const MAX_VALUES = 40_000_000
+const MAX_JSON_BYTES = 64_000_000
+/** Ticks a track may be outside its segment: a missile that was in the air when it began */
+const MARGIN = 20 * TICK_RATE
+
+export { ReplayFormatError }
+const damaged = () => new ReplayFormatError('This replay is damaged')
 
 /** The probabilities of one kind of integer, each a fast and a slow 16-bit estimate at 2i and 2i + 1 */
 class IntModel {
@@ -170,6 +184,7 @@ interface RawTrack {
 }
 
 interface RawSegment {
+  firstTick: number
   lastTick: number
   strings: string[]
   tracks: RawTrack[][]
@@ -179,35 +194,44 @@ function decodeSegment(payload: Uint8Array): RawSegment {
   const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
   const firstTick = view.getUint32(0, true)
   const lastTick = view.getUint32(4, true)
+  if (lastTick < firstTick || lastTick - firstTick > MAX_SEGMENT_TICKS) throw damaged()
   const c = new RangeDecoder(payload.subarray(8))
   const counts = new IntModel()
+  const count = (most: number) => {
+    const n = c.unsigned(counts)
+    if (n < 0 || n > most) throw damaged()
+    return n
+  }
   const strings: string[] = []
   const text = new TextDecoder()
-  for (let n = c.unsigned(counts); n > 0; n--) {
-    const length = c.unsigned(counts)
-    if (length > MAX_ENTRIES) throw new ReplayFormatError('This replay is damaged')
-    const bytes = new Uint8Array(length)
+  for (let n = count(MAX_TRACKS); n > 0; n--) {
+    const bytes = new Uint8Array(count(MAX_STRING))
     for (let k = 0; k < bytes.length; k++) bytes[k] = c.raw(8)
     strings.push(text.decode(bytes))
   }
 
+  let values = 0
   const tracks = LAYOUT.map(([keys, columnCount]) => {
     const list: RawTrack[] = []
     const keyModel = new IntModel()
     const tickModel = new IntModel()
     const models = Array.from({ length: columnCount }, () => new IntModel())
-    for (let n = c.unsigned(counts); n > 0; n--) {
+    for (let n = count(MAX_TRACKS); n > 0; n--) {
       const key: number[] = []
       for (let k = 0; k < keys; k++) key.push(c.unsigned(keyModel))
-      const count = c.unsigned(counts)
-      if (count > MAX_ENTRIES) throw new ReplayFormatError('This replay is damaged')
-      const ticks = c.column(tickModel, count)
-      for (let i = 0; i < count; i++) ticks[i] += firstTick
-      list.push({ key, ticks, columns: models.map((m) => c.column(m, count)) })
+      const length = count(MAX_SEGMENT_TICKS + MARGIN)
+      values += length * (columnCount + 1)
+      if (values > MAX_VALUES) throw damaged()
+      const ticks = c.column(tickModel, length)
+      for (let i = 0; i < length; i++) {
+        ticks[i] += firstTick
+        if (ticks[i] < firstTick - MARGIN || ticks[i] > lastTick + MARGIN || (i > 0 && ticks[i] < ticks[i - 1])) throw damaged()
+      }
+      list.push({ key, ticks, columns: models.map((m) => c.column(m, length)) })
     }
     return list
   })
-  return { lastTick, strings, tracks }
+  return { firstTick, lastTick, strings, tracks }
 }
 
 // ---------------------------------------------------------------- joining the segments' tracks
@@ -270,9 +294,21 @@ function crc32(data: Uint8Array) {
   return ~c >>> 0
 }
 
-async function readJson<T>(payload: Uint8Array): Promise<T> {
-  const stream = new Blob([payload as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
-  return (await new Response(stream).json()) as T
+async function readJson(payload: Uint8Array): Promise<unknown> {
+  const reader = new Blob([payload as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader()
+  const parts: BlobPart[] = []
+  let length = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    length += value.length
+    if (length > MAX_JSON_BYTES) {
+      await reader.cancel()
+      throw damaged()
+    }
+    parts.push(value)
+  }
+  return JSON.parse(await new Blob(parts).text())
 }
 
 /** The whole chunks, up to the first one that is cut off or damaged (a recording that still runs or was interrupted) */
@@ -295,15 +331,22 @@ function readChunks(bytes: Uint8Array) {
   return chunks
 }
 
-type TraceEvent = { t: number; k: 'trace'; outcome: MissileTrace['outcome']; collisions: MissileTrace['collisions'] }
-
 const yieldToPage = () => new Promise<void>((resolve) => setTimeout(resolve))
 
-/** Decodes a whole file. onProgress gets 0..1; the page stays responsive between segments */
+/** Decodes a whole file, or throws a ReplayFormatError. onProgress gets 0..1; the page stays responsive between segments */
 export async function decodeReplay(bytes: Uint8Array, onProgress?: (fraction: number) => void): Promise<Replay> {
+  try {
+    return await decode(bytes, onProgress)
+  } catch (e) {
+    if (e instanceof ReplayFormatError) throw e
+    throw new ReplayFormatError('This replay is damaged', { cause: e })
+  }
+}
+
+async function decode(bytes: Uint8Array, onProgress?: (fraction: number) => void): Promise<Replay> {
   const chunks = readChunks(bytes)
   if (chunks[0]?.type !== 'HEAD') throw new ReplayFormatError('The replay file is empty')
-  const head = await readJson<ReplayHead>(chunks[0].payload)
+  const head = readHead(await readJson(chunks[0].payload))
   const positionUnit = 1 / (head.scale?.position ?? 100)
   const rotationUnit = 1 / (head.scale?.rotation ?? 50)
   const healthUnit = 1 / (head.scale?.health ?? 1000)
@@ -343,10 +386,10 @@ export async function decodeReplay(bytes: Uint8Array, onProgress?: (fraction: nu
   let lastYield = performance.now()
   for (let n = 0; n < chunks.length; n++) {
     const { type, payload } = chunks[n]
-    if (type === 'FOOT') foot = await readJson<ReplayFoot>(payload)
+    if (type === 'FOOT') foot = readFoot(await readJson(payload))
     else if (type === 'EVNT') {
       let index = 0
-      for (const e of await readJson<(ReplayEvent | TraceEvent)[]>(payload)) {
+      for (const e of readEvents(await readJson(payload))) {
         if (e.k !== 'trace') events.push(e)
         else if (traces[index]) {
           traces[index].outcome = e.outcome
@@ -357,13 +400,19 @@ export async function decodeReplay(bytes: Uint8Array, onProgress?: (fraction: nu
       traces = []
     } else if (type === 'SEGM') {
       const segment = decodeSegment(payload)
+      // One after the other, from the head's tick on
+      if (segment.firstTick < (endTick || head.startTick) - MARGIN || segment.lastTick - head.startTick > MAX_TICKS || segment.lastTick < endTick) throw damaged()
       endTick = segment.lastTick
-      const names = segment.strings.map(stringOf)
-      for (const t of segment.tracks[VEHICLE]) add(vehicles, { ...t, key: [t.key[0], names[t.key[1]]] })
+      const indices = segment.strings.map(stringOf)
+      const nameOf = (i: number) => {
+        if (indices[i] === undefined) throw damaged()
+        return indices[i]
+      }
+      for (const t of segment.tracks[VEHICLE]) add(vehicles, { ...t, key: [t.key[0], nameOf(t.key[1])] })
       for (const t of segment.tracks[PLAYER]) add(players, t)
       for (const t of segment.tracks[AIM]) add(aims, t)
       for (const t of segment.tracks[PROJECTILE]) {
-        const key = [t.key[0], names[t.key[1]], t.key[2]]
+        const key = [t.key[0], nameOf(t.key[1]), t.key[2]]
         const id = key.join()
         for (const flight of splitFlights(t, key)) {
           const open = openFlights.get(id)
@@ -376,10 +425,10 @@ export async function decodeReplay(bytes: Uint8Array, onProgress?: (fraction: nu
           }
         }
       }
-      for (const t of segment.tracks[SHOT]) shotTracks.push({ ...t, key: [t.key[0], names[t.key[1]], names[t.key[2]]] })
+      for (const t of segment.tracks[SHOT]) shotTracks.push({ ...t, key: [t.key[0], nameOf(t.key[1]), nameOf(t.key[2])] })
       traces = segment.tracks[TRACE].map((t) => ({
         id: t.key[0],
-        template: strings[names[t.key[1]]],
+        template: strings[nameOf(t.key[1])],
         shooter: t.key[2],
         firstTick: t.ticks[0] ?? 0,
         length: t.ticks.length,
@@ -390,9 +439,12 @@ export async function decodeReplay(bytes: Uint8Array, onProgress?: (fraction: nu
         collisions: [],
       }))
       for (const t of segment.tracks[TRACE_TARGET]) {
-        traces[t.key[0]]?.targets.push({
+        const trace = traces[t.key[0]]
+        // A pose for every tick of its missile
+        if (!trace || trace.length !== t.ticks.length) throw damaged()
+        trace.targets.push({
           root: t.key[1],
-          template: strings[names[t.key[2]]],
+          template: strings[nameOf(t.key[2])],
           testedPos: interleave(t.columns, 0, 3, positionUnit),
           testedRot: interleave(t.columns, 3, 3, rotationUnit),
         })
@@ -406,6 +458,7 @@ export async function decodeReplay(bytes: Uint8Array, onProgress?: (fraction: nu
     }
   }
 
+  if (endTick !== 0 && endTick < head.startTick) throw damaged()
   if (endTick === 0) throw new ReplayFormatError('Nothing is recorded yet. The first minute is written when it is over')
   events.sort((a, b) => a.t - b.t)
   missiles.sort((a, b) => a.firstTick - b.firstTick)

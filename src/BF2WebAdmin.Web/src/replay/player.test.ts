@@ -11,6 +11,7 @@ import { launchText, plainText } from './format-text.ts'
 import { computeStats } from './stats.ts'
 import { indexAt, presentAt, samplePosition, sampleRotation, sampleVelocity } from './track.ts'
 import type { PlayerTrack, Replay } from './types.ts'
+import { readUrlState, writeUrlState } from './url-state.ts'
 import { ReplayWorld } from './world.ts'
 
 const replay = createMockReplay()
@@ -310,6 +311,14 @@ test('warm-up kills count nowhere, after a dropped round neither', () => {
   assert.deepEqual(statKills(r, m), hudKills(m))
 })
 
+test('a made-up round start does not hang', () => {
+  const r = structuredClone(replay)
+  Object.assign(r.rounds[0], { startTick: -1e15, endTick: null })
+  const start = performance.now()
+  buildMatch(r)
+  assert.ok(performance.now() - start < 1000)
+})
+
 test('a mid-air collision is a kill per crew', () => {
   const r = structuredClone(replay)
   const t = r.rounds[1].startTick + 400
@@ -337,4 +346,35 @@ test('a recording without the first rounds says where its score starts; one with
 test('the Havoc is an attack helicopter', () => {
   assert.ok(['ahe_ah1z', 'AHE_Havoc', 'ahe_z10'].every(isAttackHeli))
   assert.equal(isAttackHeli('ahe_mh60s'), false)
+})
+
+test('a link opens at the very tick, standing still when it was or shows a missile', () => {
+  for (const launch of match.launches) {
+    const state = { tick: launchKeyTick(launch) - replay.startTick, player: 1, camera: 'impact', shot: launch.index, paused: false }
+    assert.deepEqual(readUrlState(`?${writeUrlState(state)}`), { ...state, paused: true })
+  }
+  const playing = { tick: 1234.56, player: -1, camera: 'auto', shot: null, paused: false }
+  assert.deepEqual(readUrlState(`?${writeUrlState(playing)}`), playing)
+  assert.equal(readUrlState(`?${writeUrlState({ ...playing, paused: true })}`).paused, true)
+  // Links from before
+  assert.deepEqual(readUrlState('?t=50.1&player=3&cam=chase'), { tick: 1503, player: 3, camera: 'chase', shot: null, paused: false })
+  assert.equal(readUrlState('?t=x').tick, null)
+})
+
+test('the clock says that a loop is over at any speed', () => {
+  for (const speed of [1, 4, 8]) {
+    const clock = new PlaybackClock(0, 10_000)
+    const events: string[] = []
+    clock.loop = { from: 100.3, to: 400.7 }
+    clock.speed = speed
+    clock.tick = 100.3
+    clock.play()
+    clock.onEvent = (e) => events.push(e)
+    let frames = 0
+    while (!events.includes('loop') && frames < 1000) {
+      clock.advance(1000 / 60)
+      frames++
+    }
+    assert.equal(frames, Math.ceil((300.4 / 30 / speed) * 60 - 1e-9))
+  }
 })

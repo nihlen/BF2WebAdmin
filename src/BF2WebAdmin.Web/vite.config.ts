@@ -15,7 +15,7 @@ const serverUrl = process.env.SERVER_HTTPS ?? process.env.SERVER_HTTP ?? 'http:/
 // This is the build's default; WebAdmin's StaticAssets:ViewerBaseUrl replaces it at runtime (src/lib/static-assets.ts).
 const staticAssets = 'https://static.nihlen.net/bf2/viewer/v1'
 const localAssets = '/viewer'
-const assetFolders = ['maps', 'models', 'templates']
+const assetFolders = ['arena', 'maps', 'models', 'templates']
 const hasLocalAssets = assetFolders.some((f) => fs.existsSync(path.resolve(import.meta.dirname, 'public/viewer', f)))
 
 // This folder as the file system spells it. Started from a working directory with another drive-letter case

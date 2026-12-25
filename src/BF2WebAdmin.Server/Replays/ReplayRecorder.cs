@@ -430,10 +430,11 @@ public sealed class ReplayRecorder
         recording.LastRoundTick = next;
         _logger.LogInformation("Recording {ServerId}: replay {ReplayId} started ({Trigger})", _server.Id, head.Id, trigger);
 
-        queue.Writer.TryWrite(([.. ReplayFile.Header, .. ReplayFile.JsonChunk(ReplayFile.Head, head)], null, Foot(recording, first), false));
         var joins = new List<object>();
         foreach (var player in _server.Players)
             joins.Add(Join(recording, player, first));
+        // After the players: the list then names them from the start
+        queue.Writer.TryWrite(([.. ReplayFile.Header, .. ReplayFile.JsonChunk(ReplayFile.Head, head)], null, Foot(recording, first), false));
         if (_armedParts.Count > 0)
             _armedParts.Peek().Events.InsertRange(0, joins);
         else

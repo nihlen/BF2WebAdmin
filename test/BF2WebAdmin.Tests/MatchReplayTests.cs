@@ -270,6 +270,23 @@ public sealed class MatchReplayTests : IDisposable
         Assert.Equal("hit", (string)events.Single(e => (string)e["k"]! == "trace")["outcome"]!);
     }
 
+    /// <summary>The web UI's format.test.ts reads the same file with the browser's decoder and expects the same numbers.</summary>
+    [Fact]
+    public void TheGoldenReplayReadsAsItWasRecorded()
+    {
+        using var file = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", "replay-v1.bf2r"));
+        var chunks = ReplayFile.ReadChunks(file).ToList();
+        var segments = chunks.Where(c => c.Type == ReplayFile.Segment).Select(c => ReplaySegment.Decode(c.Payload)).ToList();
+        var vehicles = segments.SelectMany(s => s[ReplayTrackKind.Vehicle]).ToList();
+        Assert.Equal(13328, vehicles.Sum(v => v.Count));
+        Assert.Equal(298314859, vehicles.Sum(v => v.Columns.Take(3).Sum(c => c.Sum(x => (long)x))));
+        Assert.Equal(8832, segments.Sum(s => s[ReplayTrackKind.Aim].Sum(t => t.Count)));
+        Assert.Equal(4, segments.Sum(s => s[ReplayTrackKind.Shot].Sum(t => t.Count)));
+        Assert.Equal(4, segments.Sum(s => s[ReplayTrackKind.Trace].Count));
+        // What is decoded encodes to the same bytes: the recorder still writes what players have
+        Assert.All(chunks.Where(c => c.Type == ReplayFile.Segment), c => Assert.Equal(c.Payload, ReplaySegment.Decode(c.Payload).Encode()));
+    }
+
     [Fact]
     public async Task AFileThatWasCutOffIsFinishedAtTheNextStart()
     {
@@ -298,6 +315,30 @@ public sealed class MatchReplayTests : IDisposable
         Assert.InRange(repaired.DurationSeconds, 59, whole.DurationSeconds);
         using var again = File.OpenRead(path);
         Assert.NotNull(ReplayFile.ReadEnds(again));
+    }
+
+    [Fact]
+    public async Task ANewMatchGetsItsOwnReplay()
+    {
+        var store = Store();
+        var server = await WithPlayerAsync(store);
+        var tick = FirstTick;
+        Round first = MakeRound(server), again = MakeRound(server), other = MakeRound(server);
+        again.MatchId = first.MatchId;
+        foreach (var round in new[] { first, again, other })
+        {
+            server.Recorder.OnRoundStart(round);
+            for (var i = 0; i < 60; i++)
+                await TickAsync(server, tick++);
+            server.Recorder.OnRoundEnd(round);
+            // The tail of the match is not over when the next round starts
+            server.Recorder.OnMatchEnd();
+            await TickAsync(server, tick++);
+        }
+
+        server.Recorder.OnClosed();
+        await server.Recorder.LastWrite;
+        Assert.Equal([(other.MatchId, 1), (first.MatchId, 2)], store.List().OrderBy(r => r.Rounds.Count).Select(r => (r.MatchId, r.Rounds.Count)));
     }
 
     [Fact]

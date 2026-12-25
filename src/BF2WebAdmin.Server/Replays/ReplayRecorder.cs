@@ -133,10 +133,17 @@ public sealed class ReplayRecorder
                 return;
             if (_recording is { } running)
             {
-                // A match goes on in the recording that runs
-                if (trigger == "match")
+                if (trigger != "match")
+                    return;
+
+                // A match goes on in the recording that runs; another match gets its own
+                if (running.Head.Trigger == "manual" || running.Head.MatchId == matchId)
+                {
                     running.StopTick = null;
-                return;
+                    return;
+                }
+
+                Finish();
             }
 
             _startRequest ??= (trigger, matchId);

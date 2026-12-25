@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "test": "node --test \"src/**/*.test.ts\"",
     "preview": "vite preview",
     "api": "dotnet build ../BF2WebAdmin.Server/BF2WebAdmin.Server.csproj -p:OpenApiGenerateDocuments=true && npm run api:types",
     "api:types": "npx -y openapi-typescript@7.13.0 src/api/openapi.json -o src/api/schema.d.ts --properties-required-by-default"

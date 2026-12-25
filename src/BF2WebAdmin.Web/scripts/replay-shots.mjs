@@ -33,9 +33,9 @@ const shots = [
   { name: 'flyby', run: (r) => { r.setCamera('flyby', r.match.crews[1].members[0].ids[0]); r.clock.seek(r.match.rounds[0].start + 380) } },
   { name: 'kill', run: (r) => r.clock.seek(r.match.kills[0].t + 22) },
   { name: 'analysis-hit', keys: ['KeyM'], run: (r) => r.inspectLaunch(r.match.launches.find((x) => x.outcome === 'kill').index) },
-  { name: 'analysis-miss', keys: ['KeyM'], run: (r) => r.inspectLaunch(r.match.launches.filter((x) => x.outcome === 'miss' && x.closest).sort((a, b) => a.closest.tested - b.closest.tested)[0].index) },
+  { name: 'analysis-miss', keys: ['KeyM'], run: (r) => r.inspectLaunch(r.match.launches.filter((x) => x.kind === 'tv' && x.outcome !== 'kill' && x.closest && x.closest.tick > x.start + 5).sort((a, b) => a.closest.tested - b.closest.tested)[0].index) },
   { name: 'stats', keys: ['KeyJ'], run: (r) => r.clock.seek(r.match.rounds.at(-1).end) },
-  { name: 'view', click: 'View settings', run: (r) => { r.setCamera('orbit', r.match.crews[1].members[0].ids[0]); r.clock.seek(r.match.rounds[1].start + 300) } },
+  { name: 'view', click: 'What the view shows', run: (r) => { r.setCamera('orbit', r.match.crews[1].members[0].ids[0]); r.clock.seek(r.match.rounds[1].start + 300) } },
   { name: 'help', keys: ['Shift+Slash'], run: (r) => r.clock.seek(r.match.rounds[1].start + 300) },
   { name: 'round-end', run: (r) => r.clock.seek(r.match.rounds[0].end + 20) },
   { name: 'laptop', size: 'laptop', run: (r) => { r.setCamera('versus'); r.clock.seek(r.match.rounds[1].start + 260) } },
@@ -52,6 +52,7 @@ const open = async (size) => {
     problems++
     console.log(`[${m.type()}] ${m.text().slice(0, 400)}`)
   })
+  page.on('requestfailed', (q) => console.log(`[failed] ${q.url().slice(0, 200)} ${q.failure()?.errorText}`))
   page.on('pageerror', (e) => {
     problems++
     console.log(`[pageerror] ${e.stack?.slice(0, 600)}`)

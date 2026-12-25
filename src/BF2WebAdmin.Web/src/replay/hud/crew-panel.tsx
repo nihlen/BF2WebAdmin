@@ -44,7 +44,8 @@ export function CrewPanel({ index }: { index: 0 | 1 }) {
             <kbd className="w-4 shrink-0 rounded-[3px] bg-white/12 text-center font-sans text-[11px] leading-4 text-white/75 max-lg:hidden">{index * 2 + seat + 1}</kbd>
             <span className={cn('min-w-0 truncate font-medium', !p.alive && 'text-white/45 line-through')}>{shortName(p.name)}</span>
             <span className="shrink-0 text-[11.5px] text-[var(--dim)]">{p.seat === 0 ? 'Pilot' : p.seat === 1 ? 'Gunner' : ''}</span>
-            <span className={cn('shrink-0 text-[11.5px] text-[var(--dim)]', right ? 'mr-auto' : 'ml-auto')}>{p.ping} ms</span>
+            <span className={cn('shrink-0 text-[11.5px] text-[var(--dim)]', right ? 'mr-auto' : 'ml-auto')}>{p.ping === null ? 'Bot' : `${p.ping} ms`}</span>
+            <span className={cn('w-5 shrink-0 font-semibold', right ? 'text-left' : 'text-right')} title={`${p.kills} kills`}>{p.kills}</span>
           </button>
         ))}
       </div>

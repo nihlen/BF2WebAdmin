@@ -1,5 +1,6 @@
 import { teamVar, weaponName } from '../format-text'
 import { playerName, shortName } from '../match'
+import { useSettings } from '../settings'
 import { useHudState, useScene } from './context'
 import { WeaponIcon } from './icons'
 
@@ -51,6 +52,7 @@ export function Observed() {
   const o = useHudState((s) => s.observed)
   const team = useHudState((s) => (s.observed && s.observed.crew !== null ? s.crews?.[s.observed.crew].team : 0) ?? 0)
   const range = useHudState((s) => s.range)
+  const showRange = useSettings().range
   if (!o) return null
   return (
     <div className="flex items-stretch overflow-hidden rounded-md bg-[var(--plate)] text-[13px]">
@@ -62,7 +64,7 @@ export function Observed() {
       <Reading value={o.speed} unit="km/h" />
       <Reading value={o.altitude} unit="m high" />
       <Reading value={o.heading} unit={`° ${compass(o.heading)}`} />
-      {range && <Reading value={range.distance} unit={`m, TV ${range.seconds.toFixed(1)} s`} wide />}
+      {range && showRange && <Reading value={range.distance} unit={range.seconds === null ? 'm, out of reach' : `m, TV ${range.seconds.toFixed(1)} s`} wide />}
     </div>
   )
 }

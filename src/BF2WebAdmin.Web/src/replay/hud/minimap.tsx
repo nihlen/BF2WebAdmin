@@ -3,7 +3,6 @@ import { minimapUrl } from '@/lib/static-assets'
 import { teamColor } from '../colors'
 import { isAttackHeli } from '../match'
 import type { ReplayScene } from '../scene'
-import { presentAt } from '../track'
 import { TICK_RATE } from '../types'
 import { useScene } from './context'
 
@@ -71,7 +70,7 @@ export function Minimap({ className }: { className?: string }) {
 
     const X = (x: number) => ((x - area.x) / area.size + 0.5) * size
     const Y = (z: number) => (0.5 - (z - area.z) / area.size) * size
-    const { replay, match, world } = scene
+    const { match, world } = scene
     let last = 0
 
     const draw = (tick: number) => {
@@ -159,8 +158,6 @@ export function Minimap({ className }: { className?: string }) {
       }
     }
     scene.onFrame.add(draw)
-    void presentAt
-    void replay
     return () => {
       scene.onFrame.delete(draw)
       observer.disconnect()

@@ -39,7 +39,13 @@
 .replay-btn:hover { background: rgb(255 255 255 / 0.1); color: #fff; }
 .replay-btn:focus-visible { outline: 2px solid #9cc7ff; outline-offset: 1px; }
 .replay-btn:disabled { opacity: 0.35; pointer-events: none; }
-.replay-btn[aria-pressed='true'], .replay-btn[aria-checked='true'] { background: #eef1f6; color: #0c0f14; }
+.replay-btn[aria-pressed='true'], .replay-btn[aria-checked='true'] { background: #eef1f6 !important; color: #0c0f14 !important; }
+
+/* A phone held sideways has room for the picture, the score and the controls */
+.replay-minimap { width: 232px; height: 232px; }
+@media (max-width: 1279px) { .replay-minimap { width: 190px; height: 190px; } }
+@media (max-width: 639px), (max-height: 520px) { .replay-minimap { width: 112px; height: 112px; } }
+@media (max-height: 520px) { .replay-tall { display: none !important; } }
 
 .replay-plate {
   position: absolute;

@@ -31,7 +31,7 @@ export type Frame = {
   /** The TV launcher's or a missile's picture: crosshair and black and white */
   tv: boolean
   /** The vehicle the camera sits in (its model has to open up) and the seat */
-  inside: { root: number; seat: number } | null
+  inside: { root: number; seat: number; cockpit: boolean } | null
   /** What the player's own view shows, for the HUD */
   label: string
   /** A view that is cut to, not blended */
@@ -322,20 +322,39 @@ export class Rigs {
     if (this.versusValid && Math.cos(yaw - this.versusYaw) < 0) yaw += Math.PI
     const aspect = c.width / Math.max(c.height, 1)
     const half = Math.tan((c.fov * Math.PI) / 360) * Math.min(aspect, 1.9)
-    const distance = Math.max((separation * 0.62) / half, 38)
-    if (!this.versusValid || c.jumped) {
-      this.versusYaw = yaw
+    const fresh = !this.versusValid || c.jumped
+    if (fresh) this.versusYaw = yaw
+    const distance = Math.max((separation * 0.62) / half, this.versusFit(c, centre, 0.62), 38)
+    if (fresh) {
       this.versusDistance = distance
       this.versusCentre.copy(centre)
     } else {
       this.versusYaw = turnTowards(this.versusYaw, yaw, 1 - Math.exp(-c.dt * 0.8))
-      this.versusDistance += (distance - this.versusDistance) * (1 - Math.exp(-c.dt * 1.4))
+      // Out fast, or the faster helicopter leaves the picture; in slowly
+      this.versusDistance += (distance - this.versusDistance) * (1 - Math.exp(-c.dt * (distance > this.versusDistance ? 5 : 1.1)))
       this.versusCentre.lerp(centre, 1 - Math.exp(-c.dt * 3))
     }
     this.versusValid = true
     this.around(this.versusCentre, this.versusDistance, 0.16, this.versusYaw, c, out)
     out.label = 'Versus'
     return true
+  }
+
+  /** The distance from centre at which both helicopters (in a and b) are within `share` of the picture's half width */
+  private versusFit(c: RigContext, centre: Vector3, share: number) {
+    const tan = Math.tan((c.fov * Math.PI) / 360)
+    const pitch = MathUtils.clamp(0.16 + c.user.pitch, -1.5, 1.5)
+    const back = offsetAt(this.versusYaw + c.user.yaw, pitch, 1, new Vector3())
+    const right = new Vector3().crossVectors(UP, back).normalize()
+    const up = new Vector3().crossVectors(back, right)
+    let distance = 0
+    for (const pose of [a, b]) {
+      const d = pose.position.clone().sub(centre)
+      const wide = Math.abs(d.dot(right)) / (share * tan * (c.width / Math.max(c.height, 1)))
+      const high = Math.abs(d.dot(up)) / (0.5 * tan)
+      distance = Math.max(distance, Math.max(wide, high) + d.dot(back))
+    }
+    return distance
   }
 
   /** From straight above, north up */
@@ -427,12 +446,13 @@ export class Rigs {
       direct(TV_AIM_CAMERA.insideFov)
       out.tv = true
       out.label = 'TV launcher'
-      out.inside = { root: p.root, seat: p.seat }
+      out.inside = { root: p.root, seat: p.seat, cockpit: false }
     } else {
       const seat: CameraTemplate = seatCamera(template, p.seated ? p.seat : 0)
       out.label = VIEW_MODES[view] ?? 'Camera'
       if (view === 2) {
         noseCamera(camera.position, camera.quaternion, a.quaternion, seat, p.seat !== 0, this.pose)
+        if (p.seated) out.inside = { root: p.root, seat: p.seat, cockpit: false }
         computed()
       } else if (view === 3 || view === 4) {
         chaseCamera(this.chaseState, key, a.position, a.quaternion, seat, front, dt, c.seaLevel, this.pose)
@@ -445,7 +465,7 @@ export class Rigs {
       } else {
         direct(view === 1 ? seat.insideFov : seat.worldFov)
         if (p.seated && view === 1) {
-          out.inside = { root: p.root, seat: p.seat }
+          out.inside = { root: p.root, seat: p.seat, cockpit: true }
           out.label = p.seat === 1 ? 'Gunner' : 'Pilot'
         }
       }

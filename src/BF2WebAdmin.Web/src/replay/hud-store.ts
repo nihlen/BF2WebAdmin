@@ -5,7 +5,7 @@ import type { CrewIndex } from './match'
 // What the HUD shows, published by the scene about 12 times a second. The scene never sets React state: components
 // select what they draw, and render only when that changed.
 
-export type HudPlayer = { id: number; name: string; country: string | null; seat: number; alive: boolean; ping: number }
+export type HudPlayer = { id: number; name: string; country: string | null; seat: number; alive: boolean; ping: number | null; kills: number }
 
 export type HudCrew = {
   name: string
@@ -37,7 +37,7 @@ export type HudState = {
   loop: { from: number; to: number } | null
   loopStart: number | null
   round: number
-  /** Ticks into the round, negative before it starts */
+  /** Ticks into the round; before the first one, ticks until it */
   roundClock: number
   live: boolean
   crews: [HudCrew, HudCrew] | null
@@ -52,8 +52,8 @@ export type HudState = {
   cameraLabel: string
   tv: boolean
   observed: HudObserved
-  /** Metres between the crews and seconds a TV missile needs for them */
-  range: { distance: number; seconds: number } | null
+  /** Metres between the crews and seconds a TV missile needs for them, null out of its reach */
+  range: { distance: number; seconds: number | null } | null
   launch: number | null
   fps: number
 }

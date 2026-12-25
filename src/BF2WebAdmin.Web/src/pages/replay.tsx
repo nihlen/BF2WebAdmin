@@ -356,7 +356,7 @@ function Hud({ id }: { id: string }) {
               </button>
               <span className="text-[13px] font-medium text-white/85 [text-shadow:0_1px_3px_#000] max-xl:hidden">{mapTitle(replay.head.map)}</span>
             </div>
-            {settings.minimap && <Minimap className="pointer-events-auto size-[232px] cursor-pointer rounded-md ring-1 ring-white/12 max-xl:size-[190px] max-sm:size-[112px]" />}
+            {settings.minimap && <Minimap className="pointer-events-auto replay-minimap cursor-pointer rounded-md ring-1 ring-white/12" />}
           </div>
 
           <div className="absolute top-3 right-3 flex max-w-[46vw] flex-col items-end gap-2 max-sm:top-[74px]">{settings.killFeed && <KillFeed />}</div>
@@ -364,14 +364,14 @@ function Hud({ id }: { id: string }) {
           <div className="mt-auto" />
           <div className="relative flex items-end justify-between gap-3 px-3 pb-2">
             <div className="flex flex-col gap-2">
-              {settings.chat && <Chat />}
-              <AnalysisLegend />
-              {settings.crewPanels && <div className="max-sm:hidden"><CrewPanel index={0} /></div>}
+              {settings.chat && <div className="replay-tall max-sm:mb-14"><Chat /></div>}
+              <div className="replay-tall max-sm:hidden"><AnalysisLegend /></div>
+              {settings.crewPanels && <div className="replay-tall max-sm:hidden"><CrewPanel index={0} /></div>}
             </div>
             <div className="absolute bottom-2 left-1/2 -translate-x-1/2">
               <Observed />
             </div>
-            {settings.crewPanels && <div className="max-sm:hidden"><CrewPanel index={1} /></div>}
+            {settings.crewPanels && <div className="replay-tall max-sm:hidden"><CrewPanel index={1} /></div>}
           </div>
 
           <div className={cn('transition-[opacity,margin] duration-300', away && 'pointer-events-none opacity-0 [&_*]:!pointer-events-none')}>

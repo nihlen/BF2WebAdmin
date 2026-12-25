@@ -17,7 +17,7 @@ export function Scoreboard() {
         <div className="flex w-[104px] flex-col items-center justify-center bg-[#eef1f6] px-2 py-1 text-[#0c0f14] max-sm:w-[72px]" aria-live="off">
           <span className="text-[22px] leading-none font-semibold tracking-tight max-sm:text-[17px]">{match.rounds.length ? formatTicks(Math.max(clock, 0) * 30) : 'Live'}</span>
           <span className="mt-0.5 text-[11px] leading-none font-medium text-[#4a5261]">
-            {replaying ? 'Replay' : info ? (live ? `Round ${info.number} of ${match.rounds.length}` : 'Round over') : 'No rounds'}
+            {replaying ? 'Replay' : info ? (live ? <>Round {info.number}<span className="max-sm:hidden"> of {match.rounds.length}</span></> : 'Round over') : match.rounds.length ? 'Warm-up' : 'No rounds'}
           </span>
         </div>
         <Side crew={crews[1]} index={1} />

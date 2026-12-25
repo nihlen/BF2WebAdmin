@@ -81,12 +81,12 @@ export function Controls({
       <Timeline />
       <div className="mt-1.5 flex items-center gap-0.5 max-lg:flex-wrap">
         <Btn label="Previous round ([)" onClick={() => scene.seekRound(-1)}><SkipBack /></Btn>
-        <Btn label="Previous kill (P)" onClick={() => scene.seekKill(-1)} className="max-sm:hidden"><ChevronsLeft /></Btn>
-        <Btn label="One tick back (,)" onClick={() => clock.step(-1)} className="max-sm:hidden"><ChevronLeft /></Btn>
+        <Btn label="Previous kill (P)" onClick={() => scene.seekKill(-1)} className="replay-tall max-sm:hidden"><ChevronsLeft /></Btn>
+        <Btn label="One tick back (,)" onClick={() => clock.step(-1)} className="replay-tall max-sm:hidden"><ChevronLeft /></Btn>
         <button type="button" className="replay-btn mx-0.5 !h-9 !w-11 bg-white/12" aria-label={s.playing ? 'Pause (space)' : 'Play (space)'} title={s.playing ? 'Pause (space)' : 'Play (space)'} onClick={() => clock.toggle()}>
           {s.playing ? <Pause fill="currentColor" strokeWidth={0} /> : <Play fill="currentColor" strokeWidth={0} />}
         </button>
-        <Btn label="One tick forward (.)" onClick={() => clock.step(1)} className="max-sm:hidden"><ChevronRight /></Btn>
+        <Btn label="One tick forward (.)" onClick={() => clock.step(1)} className="replay-tall max-sm:hidden"><ChevronRight /></Btn>
         <Btn label="Next kill (N)" onClick={() => scene.seekKill(1)}><ChevronsRight /></Btn>
         <Btn label="Next round (])" onClick={() => scene.seekRound(1)}><SkipForward /></Btn>
         <TimeReadout />
@@ -147,11 +147,11 @@ export function Controls({
 
         <Btn label="TV missiles, hit and miss (M)" onClick={() => toggle('missiles')} pressed={panel === 'missiles'}><Crosshair /><span className="max-lg:hidden">Missiles</span></Btn>
         <Btn label="Statistics (J)" onClick={() => toggle('stats')} pressed={panel === 'stats'}><BarChart3 /><span className="max-lg:hidden">Stats</span></Btn>
-        <Btn label="View settings (E is free to fly)" title="What the view shows" onClick={() => toggle('view')} pressed={panel === 'view'}><Settings2 /></Btn>
+        <Btn label="What the view shows" onClick={() => toggle('view')} pressed={panel === 'view'}><Settings2 /></Btn>
         <Btn label="Copy a link to this moment" onClick={onShare}><Link2 /></Btn>
-        <Btn label="Save a picture" onClick={onScreenshot} className="max-sm:hidden"><Camera /></Btn>
-        <Btn label={s.loop ? 'Save the A-B loop as a video' : 'Set an A-B loop (L) to save it as a video'} onClick={onClip} disabled={!s.loop && !clipping} pressed={clipping} className="max-sm:hidden"><Film />{clipping && 'Recording'}</Btn>
-        <Btn label="Keys (?)" onClick={() => toggle('help')} pressed={panel === 'help'} className="max-sm:hidden"><Keyboard /></Btn>
+        <Btn label="Save a picture" onClick={onScreenshot} className="replay-tall max-sm:hidden"><Camera /></Btn>
+        <Btn label={s.loop ? 'Save the A-B loop as a video' : 'Set an A-B loop (L) to save it as a video'} onClick={onClip} disabled={!s.loop && !clipping} pressed={clipping} className="replay-tall max-sm:hidden"><Film />{clipping && 'Recording'}</Btn>
+        <Btn label="Keys (?)" onClick={() => toggle('help')} pressed={panel === 'help'} className="replay-tall max-sm:hidden"><Keyboard /></Btn>
         <Btn label={fullscreen ? 'Leave full screen (Enter)' : 'Full screen (Enter)'} onClick={onFullscreen}>{fullscreen ? <Minimize /> : <Maximize />}</Btn>
       </div>
     </div>

@@ -1,6 +1,9 @@
 import { type Launch, type Match, playerName, shortName } from './match.ts'
 import { type Replay, TICK_RATE } from './types.ts'
 
+/** Text without the game's colour and font codes (\u00a7C1001, \u00a73) */
+export const plainText = (text: string) => text.replace(/\u00a7(C\d{4}|\d)/gi, '').trim()
+
 /** Ticks as m:ss, or m:ss.t */
 export function formatTicks(ticks: number, tenths = false) {
   const sign = ticks < 0 ? '-' : ''

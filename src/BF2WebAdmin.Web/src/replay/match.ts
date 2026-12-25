@@ -255,7 +255,8 @@ export function buildMatch(replay: Replay): Match {
     }
     const impact = impacts.find((e) => e.id === (track?.id ?? trace!.id) && e.t >= start && e.t <= end + 15)
     if (impact) {
-      launch.impact = Math.max(impact.t, start)
+      // Not a hit: the end of its flight, nothing to look at
+      if (impact.hit) launch.impact = Math.max(impact.t, start)
       launch.outcome = impact.hit ? 'hit' : 'miss'
       launch.hitRoot = impact.root
     }
@@ -351,12 +352,12 @@ function closestApproach(replay: Replay, trace: MissileTrace, crewOf: (id: numbe
   let best: Launch['closest'] = null
   trace.targets.forEach((target, index) => {
     if (!isHeli(target.template)) return
-    // Not the shooter's own helicopter, which the missile leaves at a metre
-    const rider = replay.playerTracks.find((p) => {
+    // Only one the enemy flies: not the shooter's own, which the missile leaves at a metre, nor a parked one
+    const riders = replay.playerTracks.filter((p) => {
       const i = presentAt(p.ticks, trace.firstTick)
       return i >= 0 && p.root[i] === target.root
     })
-    if (rider && (rider.id === trace.shooter || crewOf(rider.id, trace.firstTick) === shooterCrew)) return
+    if (!riders.length || riders.some((p) => p.id === trace.shooter || (shooterCrew !== null && crewOf(p.id, trace.firstTick) === shooterCrew))) return
     const vehicle = vehicleTrackAt(replay, target.root, trace.firstTick)
     for (let k = 1; k < trace.length && trace.firstTick + k <= end; k++) {
       const tested = segmentApproach(trace.pos, k - 1, trace.pos, k, target.testedPos, k - 1, target.testedPos, k - 1)

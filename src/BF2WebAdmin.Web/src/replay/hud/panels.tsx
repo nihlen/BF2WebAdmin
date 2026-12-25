@@ -97,8 +97,8 @@ function LaunchCard({ launch }: { launch: Launch }) {
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 [&_dd]:text-right [&_dd]:font-medium [&_dt]:text-white/60">
         <dt>Flight</dt>
         <dd>{flight.toFixed(1)} s</dd>
-        <dt>Shooter's lag compensation</dt>
-        <dd>{launch.lagMs ? `${launch.lagMs} ms` : 'Not recorded'}</dd>
+        <dt>Lag compensation</dt>
+        <dd>{launch.trace ? `${launch.lagMs} ms` : 'Not recorded'}</dd>
         {closest && (
           <>
             <dt className="flex items-center gap-1.5"><Dot color={TESTED_COLOR} />Closest to the tested hull</dt>
@@ -110,10 +110,15 @@ function LaunchCard({ launch }: { launch: Launch }) {
         {collision && (
           <>
             <dt className="flex items-center gap-1.5"><Dot color={HIT_COLOR} />Hit</dt>
-            <dd className="truncate" title={collision.part}>
+            <dd className="min-w-0 break-words" title={collision.part}>
               {collision.kind === 'terrain' ? 'Ground or water' : collision.part.toLowerCase() === collision.rootTemplate.toLowerCase() ? 'Hull' : collision.part.replaceAll('_', ' ')}
-              {collision.kind === 'object' && <span className="text-white/55">{collision.rewound ? ', rewound' : ', not rewound'}</span>}
-            </dd>
+              </dd>
+            {collision.kind === 'object' && (
+              <>
+                <dt>Tested where</dt>
+                <dd>{collision.rewound ? 'Rewound by the lag' : 'It really was'}</dd>
+              </>
+            )}
           </>
         )}
         <dt>Tick</dt>
@@ -309,7 +314,7 @@ const keys: { title: string; rows: [string, string][] }[] = [
   { title: 'Cameras', rows: [['1 – 4', 'Pick a player'], ...cameras.map((c): [string, string] => [c.key, c.label]), ['Drag, wheel', 'Turn and zoom around the subject']] },
   {
     title: 'Free camera',
-    rows: [['W A S D', 'Fly where you look'], ['Q E', 'Down or up'], ['Shift, Alt', 'Faster, slower'], ['− +', 'Flight speed'], ['Drag', 'Look around']],
+    rows: [['W A S D', 'Fly where you look'], ['Q E', 'Down or up'], ['Shift, Alt', 'Faster, slower'], ['Wheel, − +', 'Flight speed'], ['Drag', 'Look around']],
   },
   { title: 'Screen', rows: [['M', 'TV missiles'], ['H', "The selected missile's hit"], ['J', 'Statistics'], ['X', 'Silhouettes through terrain'], ['Z', 'Hide everything but the picture'], ['Enter', 'Full screen'], ['Esc', 'Close, or clear the missile'], ['?', 'These keys']] },
 ]

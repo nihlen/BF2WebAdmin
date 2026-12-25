@@ -27,6 +27,7 @@ import { PARTS_COLOR, teamColor, TESTED_COLOR } from './colors'
 import { planShots, type Shot, shotAt } from './director'
 import { Effects } from './effects'
 import { type HeliModel, loadModels, type Models } from './helis'
+import { plainText } from './format-text'
 import { type HudCrew, type HudObserved, HudStore, initialHud } from './hud-store'
 import { buildMatch, damageTaken, isAttackHeli, type Launch, type Match, roundIndexAt, scoreAt, shortName, TV_RELOAD_TICKS } from './match'
 import { Ribbon, setRibbonResolution } from './ribbon'
@@ -43,6 +44,8 @@ const HUD_MS = 80
 const BLEND_MS = 750
 /** Farther apart than this, a camera cuts instead of flying across the map */
 const BLEND_DISTANCE = 260
+/** A TV missile flies 120 ticks, then it is gone */
+const TV_LIFE_SECONDS = 4
 
 export type LoadProgress = { map: number; models: number }
 
@@ -149,6 +152,7 @@ export class ReplayScene {
 
     this.orbit = new OrbitInput(this.renderer.domElement)
     this.orbit.onUse = () => this.takeOver()
+    this.renderer.domElement.addEventListener('wheel', this.onFlyWheel, { passive: false })
     this.spectator = new SpectatorControls(this.camera, this.renderer.domElement)
     this.spectator.whileLooking = new Set()
 
@@ -381,9 +385,18 @@ export class ReplayScene {
     this.spectator.clearKeys()
   }
 
+  private onFlyWheel = (e: WheelEvent) => {
+    if (this.mode !== 'free') return
+    e.preventDefault()
+    // The spectator controls' wheel moves the camera: here it sets the speed
+    e.stopImmediatePropagation()
+    this.changeFlySpeed(Math.exp(-Math.sign(e.deltaY) * 0.15))
+  }
+
   /** The flight speed of the free camera, m/s */
   changeFlySpeed(factor: number) {
     this.spectator.speed = Math.min(Math.max(this.spectator.speed * factor, 2), 600)
+    this.lastHud = 0
   }
 
   /** The picture without the HUD */
@@ -597,10 +610,14 @@ export class ReplayScene {
       if (view.heli) {
         const health = track.health[i]
         if (Math.abs(health - view.health) > 0.004) view.heli.setHealth((view.health = health))
-        view.heli.setFirstPerson(own ? inside!.seat : null)
-        const highlight = settings.xray && !own && !this.frame.tv
-        if (highlight !== view.highlight) view.heli.setHighlight((view.highlight = highlight) ? teamColor(track.team[i]) : null)
-        const gunner = attack ? this.world.crewOf(track.id, tick).find((p) => p.seat === 1) : undefined
+        view.heli.setFirstPerson(own ? inside!.seat : null, inside?.cockpit)
+        const crew = this.world.crewOf(track.id, tick)
+        const highlight = settings.xray && !own && !this.frame.tv && crew.length > 0
+        if (highlight !== view.highlight) {
+          view.highlight = highlight
+          view.heli.setHighlight(highlight ? teamColor(track.team[i]) : null)
+        }
+        const gunner = attack ? crew.find((p) => p.seat === 1) : undefined
         const aim = gunner ? this.world.aim(gunner.id, tick, _pose2, _aim) : null
         view.heli.setGun(aim?.weapon ? _q.copy(_pose.quaternion).invert().multiply(_aim.quaternion) : null)
         view.heli.update(dt)
@@ -649,7 +666,8 @@ export class ReplayScene {
   }
 
   private addVehicle(track: VehicleTrack, models: Models): VehicleView {
-    const color = teamColor(track.team[0])
+    // Neutral until its first crew gets in
+    const color = teamColor(track.team.find((team) => team > 0) ?? 0)
     const attack = isAttackHeli(track.template)
     const heli = attack ? models.heli(track.template.toLowerCase()) : null
     const box = heli ? null : new Mesh(new BoxGeometry(2.6, 1.9, 5.2), new MeshLambertMaterial({ color: new Color('#8b8b7a').lerp(new Color(color), 0.4) }))
@@ -749,7 +767,10 @@ export class ReplayScene {
           shown = crew.length > 0
         }
       }
-      if (shown !== plate.shown) plate.root.style.display = (plate.shown = shown) ? '' : 'none'
+      if (shown !== plate.shown) {
+        plate.shown = shown
+        plate.root.style.display = shown ? '' : 'none'
+      }
     }
   }
 
@@ -794,7 +815,7 @@ export class ReplayScene {
       alive,
       health: at ? at.track.health[at.i] : alive ? (last?.health ?? 1) : 0,
       template: at?.track.template ?? last?.template ?? '',
-      players: crew.members.map((m, i) => ({ id: ids[i], name: m.name, country: m.country, seat: members[i]?.seated ? members[i]!.seat : m.seat, alive: (members[i]?.life ?? 0) === 1, ping: members[i]?.ping ?? 0 })),
+      players: crew.members.map((m, i) => ({ id: ids[i], name: m.name, country: m.country, seat: members[i]?.seated ? members[i]!.seat : m.seat, alive: (members[i]?.life ?? 0) === 1, ping: m.bot ? null : (members[i]?.ping ?? 0), kills: this.killsOf(m.ids, tick) })),
       tv: Math.round(tv * 50) / 50,
       tvFlying,
       tvShots,
@@ -804,6 +825,16 @@ export class ReplayScene {
     }
     this.crewCache[index] = current
     return current
+  }
+
+  /** Kills of the other crew, a player each, so far */
+  private killsOf(ids: number[], tick: number) {
+    let kills = 0
+    for (const k of this.match.kills) {
+      if (k.t > tick) break
+      if (k.crew !== null && k.crew !== k.victimCrew && ids.includes(k.attacker)) kills += k.victims.length
+    }
+    return kills
   }
 
   private publish(tick: number) {
@@ -818,7 +849,7 @@ export class ReplayScene {
     match.kills.forEach((k, i) => {
       if (k.t <= tick && k.t > tick - 7 * TICK_RATE) kills.push(i)
     })
-    const chat = replay.events.flatMap((e) => (e.k === 'chat' && e.t <= tick && e.t > tick - 9 * TICK_RATE ? [{ t: e.t, name: e.name, text: e.text, team: world.playerAt(e.player, e.t)?.team ?? 0 }] : [])).slice(-5)
+    const chat = replay.events.flatMap((e) => (e.k === 'chat' && e.t <= tick && e.t > tick - 9 * TICK_RATE ? [{ t: e.t, name: plainText(e.name), text: plainText(e.text), team: world.playerAt(e.player, e.t)?.team ?? 0 }] : [])).slice(-5)
 
     const ended = match.rounds.findLast((r) => !r.open && r.end <= tick && tick < r.end + 5 * TICK_RATE)
     const banner = ended ? { round: ended.index, winner: ended.winner, weapon: match.kills.findLast((k) => k.round === ended.index)?.weapon ?? '' } : null
@@ -835,7 +866,7 @@ export class ReplayScene {
         speed: Math.round(world.speedOf(at.vehicle ?? at.player.track, at.i) * 3.6),
         altitude: Math.round(_pose.position.y - (this.arena?.seaLevel ?? 141.4)),
         heading: Math.round(((Math.atan2(_v.x, -_v.z) * 180) / Math.PI + 360) % 360),
-        view: this.frame.label,
+        view: this.mode === 'free' ? `Free, ${Math.round(this.spectator.speed)} m/s` : this.frame.label,
         ping: at.player.ping,
         lag: at.player.lag,
         seated: at.player.seated,
@@ -846,7 +877,8 @@ export class ReplayScene {
     let range = null
     if (one && two) {
       const distance = world.pose(one.track, one.i, tick, _pose).position.distanceTo(world.pose(two.track, two.i, tick, _pose2).position)
-      range = { distance: Math.round(distance), seconds: Math.round(this.flightSeconds(distance) * 10) / 10 }
+      const seconds = this.flightSeconds(distance)
+      range = { distance: Math.round(distance), seconds: seconds > TV_LIFE_SECONDS ? null : Math.round(seconds * 10) / 10 }
     }
 
     this.hud.set({
@@ -860,7 +892,7 @@ export class ReplayScene {
       loop: clock.loop ? { ...clock.loop } : null,
       loopStart: this.loopStart,
       round,
-      roundClock: info ? Math.min(tick, info.end) - info.start : 0,
+      roundClock: info ? Math.min(tick, info.end) - info.start : (match.rounds[0]?.start ?? tick) - tick,
       live: !!info && tick <= info.end,
       crews,
       kills,
@@ -921,6 +953,7 @@ export class ReplayScene {
     document.removeEventListener('visibilitychange', this.onVisibility)
     this.resizeObserver.disconnect()
     this.orbit.dispose()
+    this.renderer.domElement.removeEventListener('wheel', this.onFlyWheel)
     this.spectator.dispose()
     this.selectLaunch(null)
     for (const [track, view] of [...this.vehicles]) this.removeVehicle(track, view)

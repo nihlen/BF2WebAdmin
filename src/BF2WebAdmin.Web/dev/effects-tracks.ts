@@ -11,12 +11,17 @@ export function syntheticReplay(heightAt: (x: number, z: number) => number, sea:
   const shots: { t: number; shooter: number; root: number; weapon: number; projectile: number; rounds: number; o: number[]; v: number[] }[] = []
   const ground = (x: number, z: number) => Math.max(sea, heightAt(x, -z))
 
+  // Above the highest of the ground around the middle
+  let base = sea
+  for (let a = 0; a < 6.3; a += 0.3) for (const r of [0, 40, 70, 100]) base = Math.max(base, ground(Math.cos(a) * r, Math.sin(a) * r))
+  base -= 12
+
   // [x, y, z, yaw] of helicopter k at tick i
   const place = (k: number, i: number) => {
     const a = (i / N) * Math.PI * 2 + (k * Math.PI) / 2
     const x = Math.cos(a) * (60 + k * 12) - (k === 3 ? 160 : 0)
     const z = Math.sin(a) * (60 + k * 12)
-    return [x, 30 + k * 4 + 3 * Math.sin(i / 40 + k) - (k === 3 ? 18 : 0), z]
+    return [x, (k === 3 ? sea : base) + 30 + k * 4 + 3 * Math.sin(i / 40 + k) - (k === 3 ? 33 : 0), z]
   }
   const vehicles: VehicleTrack[] = []
   const died = 620

@@ -5,6 +5,7 @@ import {
   Color,
   DirectionalLight,
   FogExp2,
+  Group,
   HemisphereLight,
   Mesh,
   MeshLambertMaterial,
@@ -15,14 +16,52 @@ import {
   Scene,
   Vector3,
   WebGLRenderer,
+  type Object3D,
 } from 'three'
 import { Effects } from '../src/replay/effects'
 import { loadModels, type HeliModel, type Models } from '../src/replay/helis'
 import { HitboxModel, loadHitboxes } from '../src/viewer/hitboxes'
+import { loadMapWorld } from '../src/viewer/world'
 import { syntheticReplay } from './effects-tracks'
 
-const heightAt = (x: number, z: number) => 6 * Math.sin(x * 0.021) * Math.cos(z * 0.017) + 1.2 * Math.sin(x * 0.11 + z * 0.07) + (x < -120 ? (x + 120) * 0.15 : 0) + 6
-const SEA = 0
+const MAP = new URLSearchParams(location.search).get('map')
+let heightAt = (x: number, z: number) => 6 * Math.sin(x * 0.021) * Math.cos(z * 0.017) + 1.2 * Math.sin(x * 0.11 + z * 0.07) + (x < -120 ? (x + 120) * 0.15 : 0) + 6
+let SEA = 0
+
+/** The ground's height in a grid of 2 m, from the terrain's triangles: a ray per bullet would take seconds */
+function heightGrid(ground: Object3D[]) {
+  const N = 1024
+  const grid = new Float32Array(N * N).fill(-1e3)
+  const v = [new Vector3(), new Vector3(), new Vector3()]
+  for (const o of ground) {
+    const mesh = o as Mesh
+    const p = mesh.geometry.getAttribute('position')
+    const index = mesh.geometry.getIndex()!
+    for (let i = 0; i < index.count; i += 3) {
+      v.forEach((c, k) => c.fromBufferAttribute(p, index.getX(i + k)).applyMatrix4(mesh.matrixWorld))
+      const [a, b, c] = v
+      const area = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z)
+      if (Math.abs(area) < 1e-6) continue
+      const cell = (w: number) => w / 2 + N / 2
+      for (let gz = Math.max(0, Math.ceil(cell(Math.min(a.z, b.z, c.z)))); gz <= Math.min(N - 1, cell(Math.max(a.z, b.z, c.z))); gz++)
+        for (let gx = Math.max(0, Math.ceil(cell(Math.min(a.x, b.x, c.x)))); gx <= Math.min(N - 1, cell(Math.max(a.x, b.x, c.x))); gx++) {
+          const x = (gx - N / 2) * 2
+          const z = (gz - N / 2) * 2
+          const s = ((x - a.x) * (c.z - a.z) - (c.x - a.x) * (z - a.z)) / area
+          const t = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / area
+          if (s >= -1e-4 && t >= -1e-4 && s + t <= 1.0001) grid[gz * N + gx] = Math.max(grid[gz * N + gx], a.y + s * (b.y - a.y) + t * (c.y - a.y))
+        }
+    }
+  }
+  return (x: number, z: number) => {
+    const fx = Math.min(Math.max(x / 2 + N / 2, 0), N - 1.01)
+    const fz = Math.min(Math.max(z / 2 + N / 2, 0), N - 1.01)
+    const i = Math.floor(fz) * N + Math.floor(fx)
+    const u = fx % 1
+    const w = fz % 1
+    return (grid[i] * (1 - u) + grid[i + 1] * u) * (1 - w) + (grid[i + N] * (1 - u) + grid[i + N + 1] * u) * w
+  }
+}
 
 async function main() {
   const renderer = new WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' })
@@ -40,6 +79,18 @@ async function main() {
   scene.add(sun)
   const camera = new PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 5000)
 
+  // With ?map= the live viewer's build of a map, and the fight around &at=x,z of it
+  if (MAP) {
+    const at = new URLSearchParams(location.search).get('at')?.split(',').map(Number) ?? [0, 0]
+    const world = new Group()
+    world.position.set(-at[0], 0, -at[1])
+    scene.add(world)
+    const loaded = await loadMapWorld(MAP, world, scene, sun, () => false)
+    SEA = loaded.seaLevel
+    world.updateMatrixWorld(true)
+    heightAt = heightGrid(loaded.ground)
+  }
+
   const geometry = new PlaneGeometry(1200, 1200, 300, 300)
   geometry.rotateX(-Math.PI / 2)
   const p = geometry.getAttribute('position')
@@ -52,6 +103,7 @@ async function main() {
   water.position.y = SEA
   water.renderOrder = -1
   scene.add(water)
+  ground.visible = water.visible = !MAP
 
   let progress = [0, 0]
   const models: Models = await loadModels(renderer, (l, t) => (progress = [l, t]), new AbortController().signal)

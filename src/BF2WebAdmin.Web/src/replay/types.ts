@@ -158,7 +158,9 @@ export interface ShotTrack {
 }
 
 /** What the server tested a TV missile against, tick by tick: a target where it was ("red") and where lag
- *  compensation rewound it to ("blue"). The red pose is the target's VehicleTrack at the same tick */
+ *  compensation rewound it to ("blue"). Entry k is what the missile's step from tick firstTick + k to the next one is tested
+ *  against, so on screen it belongs to the missile and the red pose (the target's VehicleTrack) at firstTick + k + 1:
+ *  with no lag the two are then the same. viewer/scene.ts's missile replay times it this way too */
 export interface MissileTrace {
   /** The projectile's networkable id; its ProjectileTrack overlaps firstTick */
   id: number

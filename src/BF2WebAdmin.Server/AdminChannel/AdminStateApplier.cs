@@ -59,6 +59,7 @@ public class AdminStateApplier : IAdminSessionHandler
                 break;
             case Snapshot snapshot:
                 await ApplySnapshotAsync(snapshot, time);
+                _server.Recorder.OnSnapshot();
                 // A snapshot WebAdmin asked for follows lost events, and a script's end may be among them
                 if (snapshot.RequestId != 0 && session != null)
                     _server.ScriptRunner.RequestList(session);
@@ -228,6 +229,7 @@ public class AdminStateApplier : IAdminSessionHandler
     }
 
     private bool _recorderEvents;
+    private readonly Lock _subscribeLock = new();
 
     /// <summary>Subscribes the position streams again on the current link, at the rates <see cref="SubscribeStreams"/> picks.</summary>
     public void Resubscribe()
@@ -236,7 +238,9 @@ public class AdminStateApplier : IAdminSessionHandler
         {
             if (_server.Viewer.IsActive)
                 _server.Viewer.RequestKeyframe();
-            SubscribeStreams(session);
+            // Viewers and modules call this from their own threads: the last one has to see the latest state
+            lock (_subscribeLock)
+                SubscribeStreams(session);
         }
     }
 

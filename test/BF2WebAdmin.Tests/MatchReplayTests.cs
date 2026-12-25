@@ -367,6 +367,105 @@ public sealed class MatchReplayTests : IDisposable
         await server.Recorder.LastWrite;
     }
 
+    private static ValueTask MapAsync(GameServer server, string name) =>
+        server.UpdateMapAsync(new Map { Index = 0, Name = name, GameMode = "gpm_cq", Size = 16 }, "CH", "US", DateTimeOffset.UtcNow);
+
+    [Fact]
+    public async Task AReplayIsOfOneMap()
+    {
+        var store = Store();
+        var server = await WithPlayerAsync(store);
+        await MapAsync(server, "dalian_2_v_2");
+        var tick = FirstTick;
+        await TickAsync(server, tick++);
+        Assert.True(server.Recorder.Start("manual"));
+        for (var i = 0; i < 40; i++)
+            await TickAsync(server, tick++);
+        await MapAsync(server, "sharqi_peninsula");
+        for (var i = 0; i < 40; i++)
+            await TickAsync(server, tick++);
+        Assert.Equal("manual", server.Recorder.Status.Trigger);
+        Assert.True(server.Recorder.Stop());
+
+        // A match ends with its map
+        server.Recorder.OnRoundStart(MakeRound(server));
+        await TickAsync(server, tick++);
+        await TickAsync(server, tick++);
+        await MapAsync(server, "dalian_2_v_2");
+        await TickAsync(server, tick++);
+        Assert.Equal("idle", server.Recorder.Status.State);
+        await store.StopAsync(CancellationToken.None);
+        await server.Recorder.LastWrite;
+        Assert.Equal(["dalian_2_v_2", "sharqi_peninsula", "sharqi_peninsula"], store.List().Select(r => r.Map).Order());
+    }
+
+    [Fact]
+    public async Task ADroppedRoundAndANumberThatIsNoneDoNotKeepOrEndARecording()
+    {
+        var store = Store();
+        var server = await WithPlayerAsync(store);
+        var tick = FirstTick;
+        server.Recorder.OnRoundStart(MakeRound(server));
+        await TickAsync(server, tick++);
+        await server.Applier.OnMessageAsync(null!, new EvDeath(11, tick, 3, 1, Heli, "ahe_ah1z", new Vec3(float.NaN, float.PositiveInfinity, 1)));
+
+        // The round never ends: 29 minutes on it still records, after 30 no more
+        for (; tick < FirstTick + 29 * 60 * 30; tick += 150)
+            await TickAsync(server, tick);
+        Assert.Equal("recording", server.Recorder.Status.State);
+        for (; tick < FirstTick + 31 * 60 * 30; tick += 150)
+            await TickAsync(server, tick);
+        Assert.Equal("idle", server.Recorder.Status.State);
+        await server.Recorder.LastWrite;
+        Assert.Equal([0, 0, 1], Read().Events.Single(e => (string)e["k"]! == "death")["p"]!.AsArray().Select(v => (double)v!));
+    }
+
+    [Fact]
+    public async Task ASnapshotTellsWhoReplacedWhom()
+    {
+        var store = Store();
+        var server = await WithPlayerAsync(store);
+        var tick = FirstTick;
+        server.Recorder.Start("manual");
+        for (var i = 0; i < 5; i++)
+            await TickAsync(server, tick++);
+        var other = new AdminPlayerInfo(3, "other", AdminPlayerInfo.FlagConnected, 0, "", "", new AdminPlayerScore(0, 0, 0, 0, 0, -1), Seated(tick));
+        await server.Applier.OnMessageAsync(null!, new Snapshot(1, 20, tick, 30, new AdminGameState(1, 3, -1, 100, 100, 10, 0, 0, 0), [other], [], [], []));
+        for (var i = 0; i < 5; i++)
+            await TickAsync(server, tick++);
+        server.Recorder.Stop();
+        await server.Recorder.LastWrite;
+        var players = Read().Foot!.Players;
+        Assert.Equal(["gunner", "other"], players.Select(p => p.Name));
+        Assert.True(players[0].To <= players[1].From);
+    }
+
+    [Fact]
+    public async Task ADiskThatFailsEndsTheRecordingOnly()
+    {
+        // A file where the folder should be
+        await File.WriteAllTextAsync(_directory, "");
+        try
+        {
+            var store = Store();
+            var server = await WithPlayerAsync(store);
+            var told = false;
+            server.Recorder.ActiveChanged += () => told = server.Recorder.IsActive;
+            server.Recorder.Start("manual");
+            await TickAsync(server, FirstTick);
+            await server.Recorder.LastWrite;
+            await TickAsync(server, FirstTick + 1);
+            Assert.Equal("idle", server.Recorder.Status.State);
+            Assert.False(server.Recorder.IsActive);
+            Assert.False(told);
+            Assert.Empty(store.List());
+        }
+        finally
+        {
+            File.Delete(_directory);
+        }
+    }
+
     [Fact]
     public async Task AManualRecordingOutlivesTheMatchAndTheOldestReplaysGo()
     {

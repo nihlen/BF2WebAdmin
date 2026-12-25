@@ -51,11 +51,13 @@ change of `ReplayFile.Version` and of `format.ts`.** The units are in the head (
 
 - **On its own** (`Replays:AutoRecord`, on by default): when a crew says ready, the recorder is *armed*: the streams go to
   30 Hz and it keeps the last 20 seconds. The first round starts a recording with those seconds. It ends 6 s after the
-  match, after 10 minutes without a round (the next round starts a new file with the same `matchId`), or when the game
+  match, after 10 minutes without a round (30 when the last one was dropped; the next round starts a new file with the same
+  `matchId`), or when the game
   server's link closes.
 - **By hand**: `.demo start`, `.demo stop` and `.demo mark` (a bookmark) in game, or the web UI, on any server and in any
   game mode. `.demo` tells anyone whether the game is recorded. Such a recording goes on through matches and ends after
   `Replays:MaxManualMinutes` at the latest.
+- **One map a file.** A map change ends a recording; one started by hand goes on in a new file.
 - **Stopped by hand** holds for the rest of that match: its next rounds do not start a recording again. The next match
   records on its own.
 

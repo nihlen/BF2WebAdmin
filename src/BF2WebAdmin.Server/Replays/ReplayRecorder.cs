@@ -43,6 +43,9 @@ public sealed class ReplayRecorder
     /// <summary>A match's recording ends this long after its last round. The next round starts a new one.</summary>
     private const uint IdleTicks = 10 * 60 * ReplayFile.TickRate;
 
+    /// <summary>A round that is open this long was dropped (a player left or said "pad"): nobody tells the recorder.</summary>
+    private const uint DroppedRoundTicks = 30 * 60 * ReplayFile.TickRate;
+
     private sealed record Part(ReplayBuffer Buffer, uint LastTick, List<object> Events);
 
     private sealed class Recording(ReplayHead head, Channel<(byte[]? Bytes, Part? Part, ReplayFoot Foot, bool Last)> queue)
@@ -54,6 +57,9 @@ public sealed class ReplayRecorder
         public List<ReplayRound> Rounds { get; } = [];
         public uint? StopTick { get; set; }
         public uint LastRoundTick { get; set; } = head.StartTick;
+
+        /// <summary>When somebody started it, on this map or an earlier one.</summary>
+        public uint Since { get; init; } = head.StartTick;
     }
 
     private readonly GameServer _server;
@@ -68,7 +74,8 @@ public sealed class ReplayRecorder
     private uint _tick;
     private uint _armedUntil;
     private bool _wantArmed;
-    private (string Trigger, Guid? MatchId)? _startRequest;
+    private (string Trigger, Guid? MatchId, uint? Since)? _startRequest;
+    private string? _map;
     private readonly Dictionary<int, byte> _seats = new();
     private Guid? _matchId;
 
@@ -152,7 +159,7 @@ public sealed class ReplayRecorder
 
             if (trigger == "manual")
                 _declinedMatchId = null;
-            _startRequest ??= (trigger, matchId);
+            _startRequest ??= (trigger, matchId, null);
             started = true;
         });
         return started;
@@ -285,7 +292,7 @@ public sealed class ReplayRecorder
             // The server's clock started over: a new link or a new game server
             if (tick + 10 * ReplayFile.TickRate < _tick)
             {
-                changed = _recording != null;
+                changed = _recording != null || _wantArmed;
                 Finish();
                 _buffer = null;
                 _tick = 0;
@@ -322,7 +329,7 @@ public sealed class ReplayRecorder
     private bool OnTickComplete(uint next)
     {
         _buffer?.CloseTick();
-        var changed = false;
+        var changed = OnMap(_server.Map?.Name);
 
         if (_wantArmed && _startRequest == null && _tick > _armedUntil)
         {
@@ -344,7 +351,7 @@ public sealed class ReplayRecorder
         {
             _startRequest = null;
             _wantArmed = false;
-            Begin(request.Trigger, request.MatchId, next);
+            Begin(request.Trigger, request.MatchId, request.Since, next);
             return true;
         }
 
@@ -356,8 +363,8 @@ public sealed class ReplayRecorder
         {
             var match = recording.Head.Trigger == "match";
             if (recording.StopTick is { } stop && next >= stop ||
-                match && recording.Rounds.LastOrDefault() is not { EndTick: null } && next - recording.LastRoundTick > IdleTicks ||
-                !match && next - recording.Head.StartTick > (uint)_store!.Settings.MaxManualMinutes * 60 * ReplayFile.TickRate)
+                match && next - recording.LastRoundTick > (recording.Rounds.LastOrDefault() is { EndTick: null } ? DroppedRoundTicks : IdleTicks) ||
+                !match && next - recording.Since > (uint)_store!.Settings.MaxManualMinutes * 60 * ReplayFile.TickRate)
             {
                 Finish();
                 changed = true;
@@ -365,6 +372,29 @@ public sealed class ReplayRecorder
         }
 
         return changed;
+    }
+
+    /// <summary>A replay is of one map: another one ends it. What somebody started by hand goes on in a new file.</summary>
+    private bool OnMap(string? map)
+    {
+        if (map == _map || string.IsNullOrEmpty(map))
+            return false;
+        var known = _map != null;
+        _map = map;
+        if (!known || _recording == null && !_wantArmed)
+            return false;
+
+        if (_recording is { Head.Trigger: "manual" } recording)
+        {
+            Finish();
+            _startRequest ??= ("manual", null, recording.Since);
+        }
+        else
+        {
+            Finish();
+        }
+
+        return true;
     }
 
     private void Cut(uint next)
@@ -383,7 +413,7 @@ public sealed class ReplayRecorder
             _armedParts.Dequeue();
     }
 
-    private void Begin(string trigger, Guid? matchId, uint next)
+    private void Begin(string trigger, Guid? matchId, uint? since, uint next)
     {
         var first = _armedParts.Count > 0 ? _armedParts.Peek().Buffer.FirstTick : _buffer!.FirstTick;
         var teams = _server.Teams.ToList();
@@ -391,20 +421,10 @@ public sealed class ReplayRecorder
             _time.GetUtcNow().AddSeconds(-(next - (double)first) / ReplayFile.TickRate), first, trigger, matchId,
             teams.FirstOrDefault(t => t.Id == 1)?.Name ?? "", teams.FirstOrDefault(t => t.Id == 2)?.Name ?? "",
             new ReplayScale(ReplaySegment.PositionScale, ReplaySegment.RotationScale, ReplaySegment.HealthScale, ReplaySegment.VelocityScale));
-        FileStream file;
-        try
-        {
-            file = _store!.Create(head);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Recording {ServerId}: could not make a replay file in {Directory}", _server.Id, _store!.Root);
-            return;
-        }
-
         var queue = Channel.CreateUnbounded<(byte[]? Bytes, Part? Part, ReplayFoot Foot, bool Last)>(new UnboundedChannelOptions { SingleReader = true });
-        var recording = new Recording(head, queue);
-        LastWrite = Task.Run(() => WriteAsync(recording, file));
+        var recording = new Recording(head, queue) { Since = since ?? first };
+        var path = _store!.Register(head);
+        LastWrite = Task.Run(() => WriteAsync(recording, path));
         _recording = recording;
         _store.SetRecording(this, true);
         recording.LastRoundTick = next;
@@ -421,11 +441,15 @@ public sealed class ReplayRecorder
         while (_armedParts.TryDequeue(out var part))
             Write(part);
 
+        // The very first frame of a link has no tick before it
+        _tick = Math.Max(_tick, first);
         AddPendingRound();
     }
 
     private static object Join(Recording recording, Player player, uint tick)
     {
+        if (recording.Players.Remove(player.Index, out var before))
+            recording.Left.Add(before with { To = tick });
         var joined = new ReplayPlayer(player.Index, player.Name, ReplayFile.PlayerId(player.Hash), player.Country?.Code, player.IsBot, tick, tick);
         recording.Players[player.Index] = joined;
         return new { t = tick, k = "join", player = joined };
@@ -461,12 +485,13 @@ public sealed class ReplayRecorder
         _logger.LogInformation("Recording {ServerId}: replay {ReplayId} stopped", _server.Id, recording.Head.Id);
     }
 
-    private async Task WriteAsync(Recording recording, FileStream file)
+    private async Task WriteAsync(Recording recording, string path)
     {
         var foot = new ReplayFoot(recording.Head.StartTick, [], []);
         try
         {
-            await using (file)
+            // Here, not where the recording starts: a slow disk must not hold up the admin channel
+            await using (var file = ReplayStore.Create(path))
             {
                 await foreach (var (bytes, part, latest, _) in recording.Queue.Reader.ReadAllAsync())
                 {
@@ -498,10 +523,16 @@ public sealed class ReplayRecorder
         catch (Exception ex)
         {
             // The file stays as far as it came; the store finishes it at the next start
-            _logger.LogError(ex, "Recording {ServerId}: writing replay {ReplayId} failed", _server.Id, recording.Head.Id);
-            lock (_lock)
-                if (_recording == recording)
-                    _recording = null;
+            _logger.LogError(ex, "Recording {ServerId}: writing replay {ReplayId} to {Path} failed", _server.Id, recording.Head.Id, path);
+            _store!.Failed(recording.Head, foot);
+            Change(() =>
+            {
+                if (_recording != recording)
+                    return;
+                _recording = null;
+                _buffer = null;
+                _events = [];
+            });
         }
         finally
         {
@@ -513,6 +544,34 @@ public sealed class ReplayRecorder
 
     /// <summary>The link closed or the server is dropped.</summary>
     public void OnClosed() => Change(Finish);
+
+    /// <summary>After lost events or on a new link the players may be others than the ones the connect events told about.</summary>
+    public void OnSnapshot()
+    {
+        lock (_lock)
+        {
+            if (_recording is not { } recording)
+                return;
+            var players = _server.Players.ToList();
+            foreach (var gone in recording.Players.Values.Where(p => players.All(q => q.Index != p.Id)).ToList())
+                Leave(recording, gone.Id, _tick);
+            foreach (var player in players)
+                if (!recording.Players.TryGetValue(player.Index, out var known) || known.Name != player.Name || known.Hash != ReplayFile.PlayerId(player.Hash))
+                {
+                    Leave(recording, player.Index, _tick);
+                    _events.Add(Join(recording, player, _tick));
+                }
+        }
+    }
+
+    private void Leave(Recording recording, int id, uint tick)
+    {
+        if (!recording.Players.Remove(id, out var left))
+            return;
+        left = left with { To = tick };
+        recording.Left.Add(left);
+        _events.Add(new { t = tick, k = "leave", player = left });
+    }
 
     // ---------------------------------------------------------------- events, on the apply loop
 
@@ -542,13 +601,8 @@ public sealed class ReplayRecorder
                         _events.Add(Join(_recording, player, ev.Tick));
                     break;
                 case EvPlayerDisconnect ev:
-                    if (_recording != null && _recording.Players.Remove(ev.Player, out var left))
-                    {
-                        left = left with { To = ev.Tick };
-                        _recording.Left.Add(left);
-                        _events.Add(new { t = ev.Tick, k = "leave", player = left });
-                    }
-
+                    if (_recording != null)
+                        Leave(_recording, ev.Player, ev.Tick);
                     break;
                 default:
                     if (ToEvent(e) is { } replayEvent)
@@ -620,7 +674,8 @@ public sealed class ReplayRecorder
         _ => null,
     };
 
-    private static double R(float v, int digits = 2) => Math.Round(v, digits);
+    /// <summary>JSON has no NaN or infinity: one from the game must not end the recording.</summary>
+    private static double R(float v, int digits = 2) => float.IsFinite(v) ? Math.Round(v, digits) : 0;
 
     private static double[] Pos(Vec3 v, int digits = 2) => [R(v.X, digits), R(v.Y, digits), R(v.Z, digits)];
 }

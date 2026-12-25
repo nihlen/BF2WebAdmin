@@ -104,17 +104,19 @@ public sealed class ReplayStore(IOptions<ReplaySettings> settings, ILogger<Repla
         return _replays.TryRemove(id, out _);
     }
 
-    /// <summary>A new file for a recording. The recorder calls <see cref="Update"/> as it grows.</summary>
-    public FileStream Create(ReplayHead head)
+    /// <summary>The path for a recording's file, now in the list. The recorder calls <see cref="Update"/> as it grows. Touches no disk.</summary>
+    public string Register(ReplayHead head)
     {
-        Scan();
-        var folder = Path.Combine(Root, head.StartedAt.ToString("yyyy-MM"));
-        Directory.CreateDirectory(folder);
         var map = string.Concat(head.Map.Where(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'));
-        var path = Path.Combine(folder, $"{head.StartedAt.UtcDateTime:yyyyMMdd-HHmmss}_{map}_{head.Id}{ReplayFile.Extension}");
-        var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
+        var path = Path.Combine(Root, head.StartedAt.ToString("yyyy-MM"), $"{head.StartedAt.UtcDateTime:yyyyMMdd-HHmmss}_{map}_{head.Id}{ReplayFile.Extension}");
         _replays[head.Id] = new Entry(path, ReplaySummary.From(head, new ReplayFoot(head.StartTick, [], []), 0, ended: false));
-        return file;
+        return path;
+    }
+
+    public static FileStream Create(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        return new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
     }
 
     public void Update(ReplayHead head, ReplayFoot foot, long size, bool ended)
@@ -125,11 +127,16 @@ public sealed class ReplayStore(IOptions<ReplaySettings> settings, ILogger<Repla
             ApplyLimits();
     }
 
-    /// <summary>A recording that came to nothing: its file goes too.</summary>
-    public void Discard(string id)
+    /// <summary>Writing broke off (a full disk): what is there can be played and deleted.</summary>
+    public void Failed(ReplayHead head, ReplayFoot foot)
     {
-        if (_replays.TryRemove(id, out var entry))
-            File.Delete(entry.Path);
+        if (!_replays.TryGetValue(head.Id, out var entry))
+            return;
+        var file = new FileInfo(entry.Path);
+        if (file is { Exists: true, Length: > 0 })
+            _replays[head.Id] = entry with { Summary = ReplaySummary.From(head, foot, file.Length, ended: true) };
+        else
+            _replays.TryRemove(head.Id, out _);
     }
 
     private void Scan()
@@ -142,10 +149,14 @@ public sealed class ReplayStore(IOptions<ReplaySettings> settings, ILogger<Repla
             if (_scanned)
                 return;
 
+            var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
             if (Directory.Exists(Root))
-                foreach (var path in Directory.EnumerateFiles(Root, "*" + ReplayFile.Extension, SearchOption.AllDirectories))
+                foreach (var path in Directory.EnumerateFiles(Root, "*" + ReplayFile.Extension, options))
                     try
                     {
+                        // One that is being recorded right now is in the list before it is on disk
+                        if (_replays.Values.Any(e => e.Path == path))
+                            continue;
                         Add(path);
                     }
                     catch (Exception ex)
@@ -169,7 +180,8 @@ public sealed class ReplayStore(IOptions<ReplaySettings> settings, ILogger<Repla
 
         if (ends == null)
         {
-            using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+            // Alone: a second WebAdmin on the same folder may still be writing it
+            using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
             ends = ReplayFile.Repair(file);
             size = file.Length;
             logger.LogInformation(ends == null ? "The replay {Path} has nothing in it" : "Finished the replay {Path}, which was cut off", path);
@@ -197,7 +209,7 @@ public sealed class ReplayStore(IOptions<ReplaySettings> settings, ILogger<Repla
                         tooOld ? "older than Replays:MaxAgeDays" : "over Replays:MaxTotalMegabytes");
                 total -= ended[i].SizeBytes;
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 logger.LogWarning(ex, "Could not delete the replay {Id}", ended[i].Id);
             }

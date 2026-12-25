@@ -38,6 +38,8 @@ const TRACE_TARGET = 6
 
 /** Samples of a projectile further apart than this are two flights: the server reuses ids */
 const MAX_GAP = 4
+/** More entries than a track or a name has in a minute: a damaged or made-up file, before it takes all the memory */
+const MAX_ENTRIES = 1_000_000
 
 export class ReplayFormatError extends Error {}
 
@@ -182,7 +184,9 @@ function decodeSegment(payload: Uint8Array): RawSegment {
   const strings: string[] = []
   const text = new TextDecoder()
   for (let n = c.unsigned(counts); n > 0; n--) {
-    const bytes = new Uint8Array(c.unsigned(counts))
+    const length = c.unsigned(counts)
+    if (length > MAX_ENTRIES) throw new ReplayFormatError('This replay is damaged')
+    const bytes = new Uint8Array(length)
     for (let k = 0; k < bytes.length; k++) bytes[k] = c.raw(8)
     strings.push(text.decode(bytes))
   }
@@ -196,6 +200,7 @@ function decodeSegment(payload: Uint8Array): RawSegment {
       const key: number[] = []
       for (let k = 0; k < keys; k++) key.push(c.unsigned(keyModel))
       const count = c.unsigned(counts)
+      if (count > MAX_ENTRIES) throw new ReplayFormatError('This replay is damaged')
       const ticks = c.column(tickModel, count)
       for (let i = 0; i < count; i++) ticks[i] += firstTick
       list.push({ key, ticks, columns: models.map((m) => c.column(m, count)) })

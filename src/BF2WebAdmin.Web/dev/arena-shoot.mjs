@@ -1,7 +1,7 @@
 // Screenshots and measurements of the arena from fixed cameras, with the installed Chrome's GPU.
 //
 //   npx vite --port 5211 --strictPort                    (in another terminal)
-//   node dev/arena-shoot.mjs --out ../../artifacts/arena [--only heli-us,mid-5] [--query q=low] [--base http://localhost:5211]
+//   node dev/arena-shoot.mjs --out ../../artifacts/arena [--only heli-us,mid-5] [--query 'q=low&shadow=1'] [--base http://localhost:5211]
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -35,6 +35,8 @@ const shots = {
   'fly-3': [[20, '+110', 260], [40, '+0', -60]],
   'fly-4': [[-200, '+25', 60], [60, '+20', -80]],
   'fly-5': [[330, '+90', -60], [0, '+0', 40]],
+  // The box of ?shadow=1 and its shadow
+  shadow: [[30, '+22', 20], [0, '+0', 45]],
   grass: [[-150, '+2.2', -30], [-180, '+0.5', -10]],
   tower: [[-150, '+25', 60], [60, '+30', 80]],
 }

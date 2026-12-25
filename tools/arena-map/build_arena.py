@@ -124,7 +124,7 @@ class Builder:
         self.meta["outer"] = {"cells": (size - 1) // thin, "cell": scale * thin, "heightStep": HEIGHT_STEP * 10}
 
         color = self.stitch("Colormaps", 512, fill=(166, 146, 109, 255))[..., :3]
-        self.image("textures.bin", "color", color, quality=82)
+        self.image("textures.bin", "color", color, quality=88)
         light = self.stitch("Lightmaps", 512)  # r = water opacity, g = sun (with the surface's angle to it), b = sky
         self.sun_map = light[..., 1].astype(np.float32) / 255
         self.image("textures.bin", "sun", light[..., 1], quality=80)
@@ -146,7 +146,7 @@ class Builder:
             self.image("textures.bin", f"weights{i}", weights[..., 3 * i:3 * i + 3], lossless=True)
         self.meta["details"] = []
         for i, (texture, side, su, sv, top) in enumerate(details):
-            self.image("textures.bin", f"ground{i}", self.common_image(texture)[..., :3], quality=82)
+            self.image("textures.bin", f"ground{i}", self.common_image(texture)[..., :3], quality=90)
             self.meta["details"].append({"top": top / 256, "side": [su / 256, sv * 0.0061514801] if side else None})
         low = np.asarray(Image.open(f"{self.level}/client/lowdetailtexture.dds").convert("RGB"))
         # Its channels are three independent patterns, which lossy chroma would mix: one grey strip
@@ -386,7 +386,7 @@ class Builder:
         used = round(y + row) if pages else 0
         for i, page in enumerate(pages):
             # r = lamps, g = sun, b = sky. The lamps go into the sky's
-            self.image("textures.bin", f"objectSun{i}", page[..., 1], quality=70)
+            self.image("textures.bin", f"objectSun{i}", page[..., 1], quality=80)
             sky = np.clip(page[..., 2] + page[..., 0].astype(float) * 1.3, 0, 255).astype(np.uint8)
             self.image("textures.bin", f"objectSky{i}", sky, quality=60)
         self.meta["lightmapPages"] = len(pages)
@@ -401,13 +401,13 @@ class Builder:
             return a if (w, h) == (a.shape[1], a.shape[0]) else np.asarray(Image.fromarray(a).resize((w, h), Image.LANCZOS))
 
         for path, i in self.layers["Base"].items():
-            self.image("textures.bin", f"base{i}", shrink(self.object_image(path), BASE_SIZE)[..., :3], quality=80)
+            self.image("textures.bin", f"base{i}", shrink(self.object_image(path), BASE_SIZE)[..., :3], quality=88)
         cutouts = set()
         for path, i in self.layers["Detail"].items():
             a = self.object_image(path)
             holes = "alpha" in path or "sign" in path or bool(re.search(r"wirefence|grate", path))
             cutouts |= {path} if holes else set()
-            self.image("textures.bin", f"detail{i}", shrink(a if holes else a[..., :3], DETAIL_SIZE), quality=78)
+            self.image("textures.bin", f"detail{i}", shrink(a if holes else a[..., :3], DETAIL_SIZE), quality=86)
             # The normal map (its x and y) with the gloss, the detail map's alpha, as its blue
             normal = self.object_image(re.sub(r"(_de|_signs)\.dds$", lambda m: m[1] + "b.dds", path))
             gloss = np.asarray(Image.fromarray(a[..., 3]).resize((normal.shape[1], normal.shape[0]), Image.BOX)) if normal is not None and not holes else None

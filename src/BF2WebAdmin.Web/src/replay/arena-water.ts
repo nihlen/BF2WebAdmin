@@ -87,6 +87,8 @@ void main() {
   vec2 slope = 0.8 * waves(p / 61.0 + uTime * vec2(0.011, 0.007)) * smoothstep(5000.0, 600.0, far)
     + 0.7 * waves(q / 19.0 + uTime * vec2(-0.017, 0.026))
     + 0.5 * waves(r / 5.3 + uTime * vec2(0.06, -0.045)) * smoothstep(260.0, 20.0, far);
+  // Calmer and rougher patches, or the tiling shows from high up
+  slope *= 0.75 + 1.1 * abs(waves(p / 397.0).x + waves(q / 263.0).y);
   // Waves smaller than a pixel only make the reflection rougher
   vec3 normal = normalize(vec3(slope.x * 0.4 * calm, 1.0, slope.y * 0.4 * calm));
 

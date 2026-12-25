@@ -32,12 +32,12 @@ if (params.has('shadow')) {
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = PCFShadowMap
   const box = new Mesh(new BoxGeometry(8, 3, 16), new MeshStandardMaterial({ color: '#66705a' }))
-  box.position.set(-218, arena.heightAt(-218, -140) + 12, -140)
+  box.position.set(-10, arena.heightAt(-10, 30) + 8, 30)
   box.castShadow = true
   const sun: DirectionalLight = arena.sun
   sun.castShadow = true
   sun.target.position.copy(box.position)
-  sun.position.sub(new Vector3()).add(box.position)
+  sun.position.add(box.position)
   sun.shadow.mapSize.set(1024, 1024)
   Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 2000 })
   scene.add(box)

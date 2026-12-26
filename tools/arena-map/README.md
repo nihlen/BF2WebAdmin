@@ -33,6 +33,11 @@ colours, the object templates, the files with their sizes and an index of the se
 Numbers are stored as differences, zigzag coded, split into byte planes and deflated (`pack.py`; `arena-pack.ts` reads
 them). dalian_2_v_2 has a budget of 16 MB; the build prints what each part takes.
 
+The level's ground textures are tiles with their rows from north to south, and the heightmap's go from south to north:
+`stitch()` turns them over. Shadows and dirt that lie beside their buildings mean that it is wrong. Templates under
+`/roads/` (the helipads too) are marked `ground`: they lie in the ground's surface, and the player draws them just above
+it.
+
 Some of it is not the game's: objects whose lightmap has no sky light get an even one, the haze is much thinner than the
 game's (which ends the view at 610 m), and the sea's depth comes from the heightmap.
 

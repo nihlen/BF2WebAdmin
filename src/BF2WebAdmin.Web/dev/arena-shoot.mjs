@@ -38,6 +38,8 @@ const shots = {
   // The box of ?shadow=1 and its shadow
   shadow: [[30, '+22', 20], [0, '+0', 45]],
   grass: [[-150, '+2.2', -30], [-180, '+0.5', -10]],
+  // As a screenshot taken in the game from the northern cooling tower
+  'game-tower': [[-70, 218.5, 120.6], [0.7, 174.2, 191.3], 62.6],
   tower: [[-150, '+25', 60], [60, '+30', 80]],
 }
 

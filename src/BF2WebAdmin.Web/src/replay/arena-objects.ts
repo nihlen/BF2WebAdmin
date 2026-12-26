@@ -34,6 +34,9 @@ const SUN = 23
 const TEXELS = 2
 const DATA_WIDTH = 256
 
+/** A leaf's alpha the game's test lets through */
+const LEAF_ALPHA = 0.25
+
 const INSTANCE_DATA = /* glsl */ `
 uniform highp sampler2D tInstances;
 vec4 instanceData(float id, int k) {
@@ -56,6 +59,7 @@ varying vec4 vUvB;
 varying vec3 vUvLight;
 flat varying vec4 vLayers;
 flat varying float vSun;
+flat varying float vPlant;
 void main() {
   float id = getIndirectIndex(gl_DrawID);
   mat4 placed = getBatchingMatrix(id);
@@ -70,7 +74,13 @@ void main() {
   vUvLight = vec3(rect.xy + uvLight * rect.zw, more.x);
   vLayers = layers;
   vSun = more.y;
+  // A slab on the ground lies exactly in it: a little up, and in the depth buffer nearer the farther away it is, as the
+  // ground's own shape gets coarser there
+  float ground = max(more.w, 0.0);
+  vPlant = max(-more.w, 0.0);
+  worldPosition.y += ground * 0.03;
   ${VERTEX_TAIL}
+  gl_Position.z += ground * projectionMatrix[3][2] * 0.006 * smoothstep(8.0, 80.0, gl_Position.w);
 }
 `
 
@@ -93,9 +103,13 @@ varying vec4 vUvB;
 varying vec3 vUvLight;
 flat varying vec4 vLayers;
 flat varying float vSun;
+flat varying float vPlant;
+uniform vec3 uTreeSun;
+uniform vec3 uTreeAmbient;
 
-/** The tangent frame from the screen's derivatives: the mesh's own is left out of the download */
-vec3 bumped(vec3 n, vec2 uv, vec2 xy) {
+/** The normal map's normal in the world. The tangent frame is from the screen's derivatives: the mesh's own is left out
+ *  of the download */
+vec3 bumped(vec3 n, vec2 uv, vec3 bump) {
   vec3 dx = dFdx(vWorld);
   vec3 dy = dFdy(vWorld);
   vec2 ux = dFdx(uv);
@@ -108,7 +122,7 @@ vec3 bumped(vec3 n, vec2 uv, vec2 xy) {
   if (scale < 1e-20) return n;
   scale = inversesqrt(scale);
   // The image's green is up, v down
-  return normalize(t * scale * xy.x - s * scale * xy.y + n * sqrt(max(0.0, 1.0 - dot(xy, xy))));
+  return normalize(t * scale * bump.x - s * scale * bump.y + n * bump.z);
 }
 
 void main() {
@@ -116,6 +130,7 @@ void main() {
   vec3 normal = normalize(vNormalW) * (gl_FrontFacing ? 1.0 : -1.0);
   vec4 color = texture(tBase, vec3(vUvA.xy, vLayers.x));
   float gloss = 0.0;
+  vec3 local = vec3(0.0, 0.0, 1.0);
   if (vLayers.y >= 0.0) {
     vec4 detail = texture(tDetail, vec3(vUvA.zw, vLayers.y));
     #ifdef CUTOUT
@@ -124,7 +139,9 @@ void main() {
     color.rgb *= detail.rgb;
     #ifdef NORMAL_MAPS
       vec3 bump = texture(tNormal, vec3(vUvA.zw, vLayers.y)).rgb;
-      normal = bumped(normal, vUvA.zw, bump.rg * 2.0 - 1.0);
+      local.xy = bump.rg * 2.0 - 1.0;
+      local.z = sqrt(max(0.0, 1.0 - dot(local.xy, local.xy)));
+      normal = bumped(normal, vUvA.zw, local);
       gloss = bump.b;
     #endif
   }
@@ -140,9 +157,10 @@ void main() {
     sky = texture(tLight, vec3(vUvLight.xy, vUvLight.z * 2.0 + 1.0)).r;
   }
   sun *= getShadowMask();
-  // The lightmaps are black in corners the sky does not reach; a little light bounces there
-  sky = 0.22 + 0.78 * sky;
-  vec3 light = max(dot(normal, uSunDirection), 0.0) * sun * uStaticSun + sky * (0.56 + 0.12 * normal.y) * uStaticSky;
+  // The sky's light comes from one side of the normal map, which is what shows a wall's bricks and rivets in the shade
+  vec3 light = max(dot(normal, uSunDirection), 0.0) * sun * uStaticSun + sky * max(dot(local, vec3(0.78, 0.52, 0.65)), 0.0) * uStaticSky;
+  // A tree's trunk (RaShaderTrunkSTMDetail.fx)
+  if (vPlant > 0.5) light = max(dot(normal, uSunDirection), 0.0) * vSun * getShadowMask() * uTreeSun + 0.6 * uTreeAmbient;
   color.rgb *= 2.0 * light;
   vec3 halfway = normalize(uSunDirection + normalize(cameraPosition - vWorld));
   color.rgb += pow(max(dot(normal, halfway), 0.0), 32.0) * sun * gloss * 0.95;
@@ -158,13 +176,11 @@ attribute vec2 uvA;
 attribute float layers;
 uniform float uTime;
 varying vec2 vUvA;
+varying vec3 vWorld;
 varying vec3 vNormalW;
 flat varying float vLayer;
 flat varying float vSun;
-varying float vInside;
-varying vec3 vLocal;
 void main() {
-  vLocal = position;
   float id = getIndirectIndex(gl_DrawID);
   mat4 placed = getBatchingMatrix(id);
   vec4 worldPosition = placed * vec4(position, 1.0);
@@ -176,9 +192,8 @@ void main() {
   float phase = placed[3].x * 0.13 + placed[3].z * 0.17;
   worldPosition.xz += lift * lift * radius * 0.012 * vec2(sin(uTime * 1.1 + phase), cos(uTime * 0.9 + phase * 1.3));
   worldPosition.xyz += 0.025 * sin(uTime * 2.7 + position.zxy * 3.0 + phase);
-  // Leaves inside the crown and below get less of the sky
-  vInside = clamp(length(position / radius) * 0.75 + 0.25 * lift + 0.15, 0.0, 1.0);
   vUvA = uvA;
+  vWorld = worldPosition.xyz;
   vNormalW = worldNormal;
   vLayer = layers;
   vSun = more.y;
@@ -188,30 +203,27 @@ void main() {
 
 const LEAF_FRAGMENT = /* glsl */ `
 ${FRAGMENT_HEAD}
-#define USE_ALPHAHASH
-#include <alphahash_pars_fragment>
 uniform sampler2DArray tLeaf;
-varying vec3 vLocal;
 uniform vec3 uTreeSun;
 uniform vec3 uTreeAmbient;
 uniform vec3 uSunDirection;
 varying vec2 vUvA;
+varying vec3 vWorld;
 varying vec3 vNormalW;
 flat varying float vLayer;
 flat varying float vSun;
-varying float vInside;
 void main() {
   #include <logdepthbuf_fragment>
-  vec4 color = texture(tLeaf, vec3(vUvA, vLayer));
-  // Coarser mip levels average leaves and holes: there a pixel is leaf as often as its alpha says, in a pattern that
-  // stays on the card
-  vec2 texel = vUvA * vec2(textureSize(tLeaf, 0).xy);
-  float level = max(0.0, 0.5 * log2(max(dot(dFdx(texel), dFdx(texel)), dot(dFdy(texel), dFdy(texel)))));
-  if (color.a * 1.15 < mix(0.45, getAlphaHashThreshold(vLocal), clamp(level * 0.8 - 0.2, 0.0, 1.0))) discard;
-  // RaShaderLeaf.fx: the light wraps around, and shines through
+  vec4 color = texture(tLeaf, vec3(vUvA, vLayer), -0.8);
+  // The game's alpha test, over the pixel's samples: smooth edges and no blending
+  float alpha = clamp((color.a - ${LEAF_ALPHA}) / max(fwidth(color.a), 0.02) + 0.5, 0.0, 1.0);
+  if (alpha < 0.05) discard;
+  // RaShaderLeaf.fx: the light wraps around
   float lit = clamp((dot(normalize(vNormalW), uSunDirection) + 0.6) / 1.4, 0.0, 1.0);
-  vec3 light = uTreeSun * lit * vSun * getShadowMask() * 1.5 + uTreeAmbient * 0.75;
-  gl_FragColor = vec4(gameToLinear(color.rgb * light * mix(0.55, 1.1, vInside)), 1.0);
+  // Far away a pixel has many leaves, facing every way
+  lit = mix(lit, 0.42, 0.65 * smoothstep(60.0, 260.0, distance(cameraPosition, vWorld)));
+  vec3 light = uTreeSun * lit * vSun * getShadowMask() * 1.7 + uTreeAmbient;
+  gl_FragColor = vec4(gameToLinear(color.rgb * light), alpha);
   ${FRAGMENT_TAIL}
 }
 `
@@ -281,7 +293,7 @@ export class StaticObjects {
 
   static async load(pack: ArenaPack, renderer: WebGLRenderer) {
     const { meta } = pack
-    const layers = (kind: LayerKind, options?: { repeat?: boolean }) =>
+    const layers = (kind: LayerKind, options?: { repeat?: boolean; coverage?: number }) =>
       arrayTexture(pack, renderer, meta.sizes[kind], Array.from({ length: meta.layers[kind] }, (_, i) => ({ name: `${kind}${i}` })), options)
     const normalSize: [number, number] = [meta.sizes.detail[0] / 2, meta.sizes.detail[1] / 2]
     const pages = Array.from({ length: meta.lightmapPages }, (_, i) => [{ name: `objectSun${i}` }, { name: `objectSky${i}` }]).flat()
@@ -295,7 +307,7 @@ export class StaticObjects {
       arrayTexture(pack, renderer, normalSize, Array.from({ length: meta.layers.detail }, (_, i) => ({ name: `normal${i}` }))),
       layers('dirt'),
       layers('crack'),
-      layers('leaf', { repeat: false }),
+      layers('leaf', { repeat: false, coverage: LEAF_ALPHA }),
       arrayTexture(pack, renderer, [2048, 2048], pages, { grey: true, repeat: false, mipmaps: false }),
     ])
     const vec = (v: number[]) => uniform(new Vector3(...(v as [number, number, number])))
@@ -309,6 +321,8 @@ export class StaticObjects {
       tLight: uniform(light),
       uStaticSun: vec(meta.light.staticSun),
       uStaticSky: vec(meta.light.staticSky),
+      uTreeSun: vec(meta.light.treeSun),
+      uTreeAmbient: vec(meta.light.treeAmbient),
       uSunDirection: sunDirection,
     }
     const materials: Record<Group, ShaderMaterial> = {
@@ -316,8 +330,8 @@ export class StaticObjects {
       cutout: arenaMaterial('arena-cutout', { ...uniforms }, OBJECT_VERTEX, OBJECT_FRAGMENT, { defines: { CUTOUT: 1 }, side: DoubleSide }),
       leaf: arenaMaterial(
         'arena-leaf',
-        { tLeaf: uniform(leaf), uTreeSun: vec(meta.light.treeSun), uTreeAmbient: vec(meta.light.treeAmbient), uSunDirection: sunDirection },
-        LEAF_VERTEX, LEAF_FRAGMENT, { side: DoubleSide }),
+        { tLeaf: uniform(leaf), uTreeSun: uniforms.uTreeSun, uTreeAmbient: uniforms.uTreeAmbient, uSunDirection: sunDirection },
+        LEAF_VERTEX, LEAF_FRAGMENT, { side: DoubleSide, alphaToCoverage: true }),
     }
     const count = rows.length / ROW
     const geometries = { solid: solidGeometry, cutout: cutoutGeometry, leaf: leafGeometry }
@@ -352,7 +366,7 @@ export class StaticObjects {
     return objects
   }
 
-  /** The instance's texels: its lightmap's place, then page, sun and radius */
+  /** The instance's texels: its lightmap's place, then page, sun, radius and what it is: 1 a slab in the ground, -1 a plant */
   private write(p: Placed) {
     const { rows } = this
     const at = p.row + (p.far ? FAR_LIGHTMAP : NEAR_LIGHTMAP)
@@ -360,7 +374,7 @@ export class StaticObjects {
       const i = id * TEXELS * 4
       batch.data.set(rows.subarray(at, at + 4), i)
       // Without a lightmap for this level there may be one for the other: better no light map than a wrong place
-      batch.data.set([rows[at + 4], rows[p.row + SUN], p.template.radius, 0], i + 4)
+      batch.data.set([rows[at + 4], rows[p.row + SUN], p.template.radius, p.template.ground ? 1 : p.template.plant ? -1 : 0], i + 4)
       batch.texture.needsUpdate = true
     }
   }
@@ -379,7 +393,7 @@ export class StaticObjects {
     for (const p of this.placed) {
       const { radius, plant } = p.template
       const distance = Math.max(0, this.eye.distanceTo(p.position) - radius) / this.detail
-      const reach = plant ? 120 + radius * 30 : 60 + radius * 9
+      const reach = plant ? 80 + radius * 9 : 60 + radius * 9
       const far = p.far ? distance > reach * 0.92 : distance > reach * 1.08
       // Smaller than a couple of pixels
       const visible = distance < radius * (p.visible ? 330 : 310)

@@ -83,6 +83,7 @@ class Builder:
         return np.asarray(Image.open(full).convert("RGBA")) if os.path.exists(full) else None
 
     def stitch(self, folder, size, suffix="", fill=(0, 0, 0, 255)):
+        """The level's 8x8 tiles as one image, north up: both the tiles and the rows in them count from the south"""
         out = np.empty((8 * size, 8 * size, 4), np.uint8)
         out[:] = fill
         for x in range(8):
@@ -90,7 +91,7 @@ class Builder:
                 path = f"{self.level}/client/{folder}/tx{x:02}x{y:02}{suffix}.dds"
                 if os.path.exists(path):
                     out[y * size:(y + 1) * size, x * size:(x + 1) * size] = np.asarray(Image.open(path).convert("RGBA"))
-        return out
+        return out[::-1]
 
     # -- terrain
 
@@ -264,7 +265,8 @@ class Builder:
             far -= 1
         vegetation = "/vegitation/" in self.meshes[name].replace("\\", "/").lower()
         radius = float(np.linalg.norm(mesh["positions"], axis=1).max())
-        result = {"name": name, "lods": (near, far), "radius": round(radius, 2), "plant": vegetation, "near": self.geometry(mesh, near, vegetation)}
+        ground = "/roads/" in self.meshes[name].replace("\\", "/").lower()
+        result = {"name": name, "lods": (near, far), "radius": round(radius, 2), "plant": vegetation, **({"ground": True} if ground else {}), "near": self.geometry(mesh, near, vegetation)}
         result["far"] = result["near"] if far == near else self.geometry(mesh, far, vegetation)
         return result
 

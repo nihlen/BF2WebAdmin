@@ -92,7 +92,7 @@ uniform vec3 uSkyColor;
 
 /** The game's light on the ground: the sun with the lightmap's shadows (and helicopters', the shadow map), and the sky */
 vec3 groundLight(vec2 uv, float shadow) {
-  return 2.0 * texture2D(tSun, uv).r * shadow * uSunColor + texture2D(tSky, uv).r * uSkyColor;
+  return 1.2 * texture2D(tSun, uv).r * shadow * uSunColor + texture2D(tSky, uv).r * uSkyColor;
 }
 `
 

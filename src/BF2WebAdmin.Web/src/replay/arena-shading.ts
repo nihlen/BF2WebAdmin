@@ -19,9 +19,8 @@ precision highp sampler2DArray;
 
 /** The game clips at 1, which turns its sunlit sand into flat patches: roll off instead */
 vec3 gameToLinear(vec3 c) {
-  // A little less colour in the evening light than the game has, which its dense haze hides there
-  c = max(mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, 0.86), 0.0) * 0.96 + 0.012;
-  c = mix(c, 0.62 + 0.38 * (1.0 - exp((0.62 - c) / 0.5)), vec3(greaterThan(c, vec3(0.62))));
+  c = max(c, 0.0);
+  c = mix(c, 0.75 + 0.25 * (1.0 - exp((0.75 - c) / 0.3)), vec3(greaterThan(c, vec3(0.75))));
   return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, vec3(lessThanEqual(c, vec3(0.04045))));
 }
 `

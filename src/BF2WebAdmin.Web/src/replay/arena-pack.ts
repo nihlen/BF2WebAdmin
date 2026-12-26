@@ -19,6 +19,8 @@ export interface Template {
   name: string
   radius: number
   plant: boolean
+  /** A slab that lies in the ground: a helipad, a runway */
+  ground?: boolean
   /** The geometry of each group (solid, cutout, leaf) it has, by level of detail */
   near: Partial<Record<Group, number>>
   far: Partial<Record<Group, number>>
@@ -199,9 +201,9 @@ export async function arrayTexture(
   renderer: WebGLRenderer,
   size: [number, number],
   sources: LayerSource[],
-  options: { grey?: boolean; repeat?: boolean; mipmaps?: boolean } = {},
+  options: { grey?: boolean; repeat?: boolean; mipmaps?: boolean; coverage?: number } = {},
 ) {
-  const { grey = false, repeat = true, mipmaps = true } = options
+  const { grey = false, repeat = true, mipmaps = true, coverage } = options
   const images = await Promise.all(sources.map((s) => pack.image(s.name, { resizeWidth: size[0], resizeHeight: size[1], resizeQuality: 'high' }, s.crop)))
   const gl = renderer.getContext() as WebGL2RenderingContext
   const texture = gl.createTexture()
@@ -217,6 +219,8 @@ export async function arrayTexture(
   gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, grey ? gl.R8 : gl.RGBA8, size[0], size[1], images.length)
   images.forEach((image, i) => {
     gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, size[0], size[1], 1, grey ? gl.RED : gl.RGBA, gl.UNSIGNED_BYTE, image)
+    if (coverage !== undefined)
+      coverageLevels(image, coverage).forEach(({ width, height, data }, k) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, k + 1, 0, 0, i, width, height, 1, gl.RGBA, gl.UNSIGNED_BYTE, data))
     image.close()
   })
   const wrap = repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE
@@ -226,7 +230,7 @@ export async function arrayTexture(
   gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, mipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
   const anisotropic = gl.getExtension('EXT_texture_filter_anisotropic')
   if (anisotropic && mipmaps) gl.texParameterf(gl.TEXTURE_2D_ARRAY, anisotropic.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, renderer.capabilities.getMaxAnisotropy()))
-  if (mipmaps) gl.generateMipmap(gl.TEXTURE_2D_ARRAY)
+  if (mipmaps && coverage === undefined) gl.generateMipmap(gl.TEXTURE_2D_ARRAY)
   pixelStore.forEach((p, i) => gl.pixelStorei(p, before[i]))
   renderer.state.unbindTexture()
 
@@ -234,4 +238,60 @@ export async function arrayTexture(
   // three leaves an external texture's object alone
   external.addEventListener('dispose', () => gl.deleteTexture(texture))
   return external
+}
+
+/**
+ * The smaller levels of a texture with holes. Halving averages the holes into the leaves: soon every pixel is under the
+ * alpha test, or all are over it. Here the colour is the leaves' alone, and each level's alpha is scaled until as much of
+ * it passes the test as of the first
+ */
+function coverageLevels(image: ImageBitmap, threshold: number) {
+  const canvas = new OffscreenCanvas(image.width, image.height)
+  const context = canvas.getContext('2d', { willReadFrequently: true })!
+  context.drawImage(image, 0, 0)
+  let { width, height } = image
+  let source: ArrayLike<number> = context.getImageData(0, 0, width, height).data
+  const share = (a: ArrayLike<number>, scale: number) => {
+    let n = 0
+    for (let i = 3; i < a.length; i += 4) if (a[i] * scale > threshold * 255) n++
+    return n / (a.length / 4)
+  }
+  const target = share(source, 1)
+  const levels: { width: number; height: number; data: Uint8Array }[] = []
+  while (width > 1 || height > 1) {
+    const w = Math.max(width >> 1, 1)
+    const h = Math.max(height >> 1, 1)
+    const next = new Float32Array(w * h * 4)
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const o = (y * w + x) * 4
+        let r = 0, g = 0, b = 0, a = 0
+        for (let k = 0; k < 4; k++) {
+          const i = (Math.min(y * 2 + (k >> 1), height - 1) * width + Math.min(x * 2 + (k & 1), width - 1)) * 4
+          const weight = source[i + 3] + 0.01
+          r += source[i] * weight
+          g += source[i + 1] * weight
+          b += source[i + 2] * weight
+          a += weight
+        }
+        next[o] = r / a
+        next[o + 1] = g / a
+        next[o + 2] = b / a
+        next[o + 3] = a / 4
+      }
+    let low = 0.25
+    let high = 8
+    for (let k = 0; k < 9; k++) {
+      const middle = (low + high) / 2
+      if (share(next, middle) < target) low = middle
+      else high = middle
+    }
+    const data = new Uint8Array(next.length)
+    for (let i = 0; i < data.length; i++) data[i] = Math.min(i % 4 === 3 ? next[i] * high : next[i], 255)
+    levels.push({ width: w, height: h, data })
+    source = next
+    width = w
+    height = h
+  }
+  return levels
 }

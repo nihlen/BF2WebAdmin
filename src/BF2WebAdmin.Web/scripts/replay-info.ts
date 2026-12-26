@@ -22,6 +22,7 @@ console.log(`players ${r.players.map((p) => p.name).join(', ')}`)
 console.log(`vehicles ${r.vehicles.map((v) => `${v.id} ${v.template} ${v.ticks.length}`).join(', ')}`)
 console.log(`projectiles ${r.projectiles.length}, shots ${r.shots.ticks.length}, missiles ${r.missiles.map((m) => `${m.outcome}/${m.length}/${m.targets.length}`).join(' ')}`)
 console.log(`shots by weapon ${JSON.stringify(Object.fromEntries([...new Set(r.shots.weapon)].map((w) => [r.strings[w], r.shots.weapon.filter((x) => x === w).length])))}`)
+console.log(`TV aims ${r.tvAims.reduce((n, a) => n + a.ticks.length, 0)} of ${r.tvAims.length} gunners`)
 const kinds: Record<string, number> = {}
 for (const e of r.events) kinds[e.k] = (kinds[e.k] ?? 0) + 1
 console.log(`events ${JSON.stringify(kinds)}`)

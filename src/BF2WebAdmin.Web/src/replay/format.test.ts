@@ -8,14 +8,14 @@ import { decodeReplay, ReplayFormatError, sampleAt } from './format.ts'
 // that breaks either test breaks the replays people have: it needs a new file version (docs/replays.md).
 const golden = () => new Uint8Array(fs.readFileSync(new URL('../../../../test/BF2WebAdmin.Tests/Fixtures/replay-v1.bf2r', import.meta.url)))
 
-const GOLDEN = { vehicleSamples: 13328, vehiclePositions: 298314859, aimSamples: 8832, shots: 4, missiles: 4 }
+const GOLDEN = { rounds: 2, vehicleSamples: 17148, vehiclePositions: 406401983, aimSamples: 11560, shots: 11, missiles: 10, tvAims: 744, tvAimDistances: 1798522 }
 
 const sum = (v: ArrayLike<number>) => Array.from(v).reduce((a, b) => a + b, 0)
 
 test('the golden replay reads as it was recorded', async () => {
   const r = await decodeReplay(golden())
   assert.equal(r.head.map, 'dalian_2_v_2')
-  assert.equal(r.rounds.length, 1)
+  assert.equal(r.rounds.length, GOLDEN.rounds)
   assert.equal(r.players.length, 4)
   assert.equal(sum(r.vehicles.map((v) => v.ticks.length)), GOLDEN.vehicleSamples)
   // In the file's own units (5 mm), which are whole numbers, so the sum is exact
@@ -23,6 +23,16 @@ test('the golden replay reads as it was recorded', async () => {
   assert.equal(sum(r.aims.map((a) => a.ticks.length)), GOLDEN.aimSamples)
   assert.equal(r.shots.ticks.length, GOLDEN.shots)
   assert.equal(r.missiles.length, GOLDEN.missiles)
+  assert.equal(sum(r.tvAims.map((a) => a.ticks.length)), GOLDEN.tvAims)
+  assert.equal(sum(r.tvAims.map((a) => sum(Array.from(a.distance, (x) => Math.round(x * 10))))), GOLDEN.tvAimDistances)
+  // The bots aim from the missile itself, so a message in its flight starts on its path
+  let onPath = 0
+  for (const f of r.projectiles) {
+    const aim = r.tvAims.find((x) => x.player === f.owner)
+    const i = aim?.ticks.indexOf(f.ticks[20]) ?? -1
+    if (aim && i >= 0 && Math.hypot(...[0, 1, 2].map((c) => aim.eye[i * 3 + c] - f.pos[20 * 3 + c])) < 0.1) onPath++
+  }
+  assert.ok(onPath >= 5, `${onPath} flights`)
 })
 
 test('a tested target is where its vehicle was a tick later, without lag', async () => {
@@ -117,7 +127,7 @@ test('wrong types in the JSON parts are a damaged file when it is read', async (
   for (const [h, events, foot] of [
     [{ ...head, startTick: '1000' }, []],
     [{ ...head, map: 5 }, []],
-    [{ ...head, scale: { position: 0, rotation: 50, health: 1000, velocity: 10 } }, []],
+    [{ ...head, scale: { position: 0, rotation: 50, health: 1000, velocity: 10, distance: 10 } }, []],
     [[], []],
     [head, {}],
     [head, [null]],

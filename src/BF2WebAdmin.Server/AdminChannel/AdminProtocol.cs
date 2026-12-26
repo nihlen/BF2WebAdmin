@@ -58,6 +58,7 @@ public enum AdminMessageType : ushort
     EvServerHealth = 0x121E,
     EvPlayerConnections = 0x121F,
     EvVoteBallot = 0x1220,
+    EvTvAim = 0x1221,
 
     CmdConsole = 0x1301,
     CmdSay = 0x1302,
@@ -136,6 +137,11 @@ public enum AdminStream : byte
     /// has <see cref="CmdStartClientVote"/>; an older module answers Error 7 (unknown stream) and keeps the link.
     /// </summary>
     VoteBallots = 22,
+    /// <summary>
+    /// TvAim events, where the gunners of TV missiles steer them; only for a recording. An older module (or one on an engine
+    /// without the hook) answers Error 7 and keeps the link.
+    /// </summary>
+    TvAim = 23,
 }
 
 public enum ObjectRefKind : byte
@@ -240,6 +246,7 @@ public static class AdminProtocol
             AdminMessageType.EvPlayerConnections => EvPlayerConnections.Read(ref r),
             AdminMessageType.EvVoteResult => new EvVoteResult(r.U32(), r.U32(), r.U32(), r.Str(), r.U8(), r.U16(), r.U16(), r.U16()),
             AdminMessageType.EvVoteBallot => new EvVoteBallot(r.U32(), r.U32(), r.U32(), r.U8(), r.U8()),
+            AdminMessageType.EvTvAim => new EvTvAim(r.U32(), r.U32(), r.I16(), r.U32(), r.Vec(), r.Vec()),
             AdminMessageType.CmdConsole => new CmdConsole(r.U32(), r.Str()),
             AdminMessageType.CmdSay => new CmdSay(r.U32(), r.U8(), r.U8(), r.Str()),
             AdminMessageType.CmdTeleport => new CmdTeleport(r.U32(), ObjectRef.Read(ref r), r.U8(), r.Vec(), r.Vec()),
@@ -1249,6 +1256,18 @@ public sealed record EvVoteBallot(uint Seq, uint Tick, uint RequestId, byte Play
 
     public override AdminMessageType Type => AdminMessageType.EvVoteBallot;
     protected override void WriteFields(AdminWriter w) => w.U32(RequestId).Byte(Player).Byte(Choice);
+}
+
+/// <summary>
+/// A gunner's steering of a TV missile as the server got it (stream 23): where their camera was and the point under their
+/// crosshair. A client sends it while the player holds fire, more than once a tick at times. Which missile it steers follows
+/// from the player and the tick, which is that of the state the server had sent last; what the player saw is older by their
+/// lag.
+/// </summary>
+public sealed record EvTvAim(uint Seq, uint Tick, short Player, uint RootNetId, Vec3 Eye, Vec3 Point) : AdminEvent(Seq, Tick)
+{
+    public override AdminMessageType Type => AdminMessageType.EvTvAim;
+    protected override void WriteFields(AdminWriter w) => w.I16(Player).U32(RootNetId).Vec(Eye).Vec(Point);
 }
 
 /// <summary>

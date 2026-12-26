@@ -270,6 +270,39 @@ public sealed class MatchReplayTests : IDisposable
         Assert.Equal("hit", (string)events.Single(e => (string)e["k"]! == "trace")["outcome"]!);
     }
 
+    [Fact]
+    public async Task EveryMessageOfAGunnersCrosshairIsKept()
+    {
+        var store = Store();
+        var server = await WithPlayerAsync(store);
+        server.Recorder.Start("manual");
+        var tick = FirstTick;
+        await TickAsync(server, tick++);
+        await TickAsync(server, tick);
+        // Two in one tick, across north and down to the ground, and two that are no direction
+        var eye = new Vec3(10, 220, -30);
+        Vec3[] points = [new(5, 200, 70), new(15, 199, 71), eye, new(float.NaN, 0, 0)];
+        foreach (var point in points)
+            await server.Applier.OnMessageAsync(null!, new EvTvAim(1, tick, 3, Heli, eye, point));
+        await TickAsync(server, tick + 1);
+        Assert.True(server.Recorder.Stop());
+        await server.Recorder.LastWrite;
+
+        var (head, segments, _, _) = Read();
+        Assert.Equal(ReplaySegment.DistanceScale, head.Scale.Distance);
+        var track = Assert.Single(segments.SelectMany(s => s[ReplayTrackKind.TvAim]));
+        Assert.Equal([3], track.Key);
+        Assert.Equal([(int)tick, (int)tick], track.Ticks);
+        for (var i = 0; i < 2; i++)
+        {
+            var c = track.Columns;
+            Assert.Equal((2000, 44000, -6000), (c[0][i], c[1][i], c[2][i]));
+            var forward = ReplayPose.Axes(new Vec3(c[3][i] / 100f, c[4][i] / 100f, 0)).Forward;
+            var distance = c[5][i] / 10f;
+            Assert.InRange(Distance(new Vec3(eye.X + forward.X * distance, eye.Y + forward.Y * distance, eye.Z + forward.Z * distance), points[i]), 0, 0.08);
+        }
+    }
+
     /// <summary>The web UI's format.test.ts reads the same file with the browser's decoder and expects the same numbers.</summary>
     [Fact]
     public void TheGoldenReplayReadsAsItWasRecorded()
@@ -278,11 +311,13 @@ public sealed class MatchReplayTests : IDisposable
         var chunks = ReplayFile.ReadChunks(file).ToList();
         var segments = chunks.Where(c => c.Type == ReplayFile.Segment).Select(c => ReplaySegment.Decode(c.Payload)).ToList();
         var vehicles = segments.SelectMany(s => s[ReplayTrackKind.Vehicle]).ToList();
-        Assert.Equal(13328, vehicles.Sum(v => v.Count));
-        Assert.Equal(298314859, vehicles.Sum(v => v.Columns.Take(3).Sum(c => c.Sum(x => (long)x))));
-        Assert.Equal(8832, segments.Sum(s => s[ReplayTrackKind.Aim].Sum(t => t.Count)));
-        Assert.Equal(4, segments.Sum(s => s[ReplayTrackKind.Shot].Sum(t => t.Count)));
-        Assert.Equal(4, segments.Sum(s => s[ReplayTrackKind.Trace].Count));
+        Assert.Equal(17148, vehicles.Sum(v => v.Count));
+        Assert.Equal(406401983, vehicles.Sum(v => v.Columns.Take(3).Sum(c => c.Sum(x => (long)x))));
+        Assert.Equal(11560, segments.Sum(s => s[ReplayTrackKind.Aim].Sum(t => t.Count)));
+        Assert.Equal(11, segments.Sum(s => s[ReplayTrackKind.Shot].Sum(t => t.Count)));
+        Assert.Equal(744, segments.Sum(s => s[ReplayTrackKind.TvAim].Sum(t => t.Count)));
+        Assert.Equal(1798522, segments.Sum(s => s[ReplayTrackKind.TvAim].Sum(t => t.Columns[5].Sum(x => (long)x))));
+        Assert.Equal(10, segments.Sum(s => s[ReplayTrackKind.Trace].Count));
         // What is decoded encodes to the same bytes: the recorder still writes what players have
         Assert.All(chunks.Where(c => c.Type == ReplayFile.Segment), c => Assert.Equal(c.Payload, ReplaySegment.Decode(c.Payload).Encode()));
     }

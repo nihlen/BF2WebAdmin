@@ -12,8 +12,10 @@ using BF2WebAdmin.Server;
 using BF2WebAdmin.Server.AdminChannel;
 using BF2WebAdmin.Server.Communication.DTOs;
 using BF2WebAdmin.Server.Entities;
+using BF2WebAdmin.Server.Replays;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 using Xunit;
 
@@ -465,7 +467,10 @@ public class ServerHealthTests
 
     private static GameServer Server(out ServerHealthStore store)
     {
-        var services = new ServiceCollection().AddLogging().AddSingleton<ServerHealthStore>().BuildServiceProvider();
+        // The recorder needs a store; no test here writes a replay
+        var replays = Options.Create(new ReplaySettings { Directory = Path.Combine(Path.GetTempPath(), "bf2r-none") });
+        var services = new ServiceCollection().AddLogging().AddSingleton<ServerHealthStore>()
+            .AddSingleton(new ReplayStore(replays, NullLogger<ReplayStore>.Instance, TimeProvider.System)).BuildServiceProvider();
         store = services.GetRequiredService<ServerHealthStore>();
         return new GameServer(new ServerInfo { ServerId = ServerId }, IPAddress.Loopback, services, CancellationToken.None);
     }
@@ -589,6 +594,41 @@ public class ServerHealthTests
 
         Assert.Equal(hasClientVotes, session.ClientVotes);
         Assert.Equal(hasClientVotes, server.GameWriter.CanStartClientVotes);
+        Assert.True(session.IsOpen);
+        session.Close("test");
+        await run;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARecordingAsksForTheTvAims_AnOlderModulesError7KeepsTheLinkAndIsNotAskedAgain(bool hasTvAims)
+    {
+        var server = Server(out _);
+        var (session, module, run) = await ConnectAsync(server, BaseCapabilities);
+        await WaitAsync(() => session.Capabilities == BaseCapabilities);
+        server.Recorder.Arm();
+        server.Applier.Subscribe(session, session.Capabilities);
+
+        Subscribe aims;
+        while ((aims = await module.ReadAsync() as Subscribe) is not { Stream: AdminStream.TvAim })
+        {
+        }
+
+        Assert.Empty(aims.Filters);
+        await module.SendAsync(hasTvAims
+            ? new OkReply(aims.RequestId)
+            : new ErrorMessage(aims.RequestId, AdminErrorCode.InvalidValue, "unknown stream"));
+        await WaitAsync(() => session.TvAims == hasTvAims);
+
+        const ulong marker = 424243;
+        server.Applier.Subscribe(session, session.Capabilities);
+        session.Fire(id => new Ping(id, marker));
+        var again = false;
+        while (await module.ReadAsync() is var message && message is not Ping { Clock: marker })
+            again |= message is Subscribe { Stream: AdminStream.TvAim };
+
+        Assert.Equal(hasTvAims, again);
         Assert.True(session.IsOpen);
         session.Close("test");
         await run;

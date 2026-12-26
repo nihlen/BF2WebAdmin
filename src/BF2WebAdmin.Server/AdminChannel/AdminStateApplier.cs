@@ -217,15 +217,38 @@ public class AdminStateApplier : IAdminSessionHandler
             session.Fire(id => new Subscribe(id, AdminStream.Damage, 0, []));
             session.Fire(id => new Subscribe(id, AdminStream.ProjectileEvents, 0, ReplayRecorder.Projectiles));
             session.Fire(id => new Subscribe(id, AdminStream.WeaponFire, 0, []));
+            if (session.TvAims != false)
+                _ = SubscribeTvAimsAsync(session);
         }
         else if (_recorderEvents)
         {
             session.Fire(id => new Unsubscribe(id, AdminStream.Damage));
             session.Fire(id => new Unsubscribe(id, AdminStream.ProjectileEvents));
             session.Fire(id => new Unsubscribe(id, AdminStream.WeaponFire));
+            if (session.TvAims != false)
+                session.Fire(id => new Unsubscribe(id, AdminStream.TvAim));
         }
 
         _recorderEvents = recorder;
+    }
+
+    /// <summary>Stream 23, the TV missiles' crosshairs. A module or an engine without them answers Error 7: a recording then has none.</summary>
+    private async Task SubscribeTvAimsAsync(AdminSession session)
+    {
+        try
+        {
+            await session.RequestAsync(id => new Subscribe(id, AdminStream.TvAim, 0, []));
+            session.TvAims = true;
+        }
+        catch (AdminCommandException e) when (e.Code == AdminErrorCode.InvalidValue)
+        {
+            session.TvAims = false;
+            _logger.LogInformation("Admin channel {ServerId}: the module does not tell where TV missiles are aimed; replays estimate it", _server.Id);
+        }
+        catch (AdminCommandException e)
+        {
+            _logger.LogDebug("Admin channel {ServerId}: subscribing to the TV aims failed: {Error}", _server.Id, e.Message);
+        }
     }
 
     private bool _recorderEvents;
@@ -721,8 +744,8 @@ public class AdminStateApplier : IAdminSessionHandler
                 await _server.PublishAsync(new VoteResultEvent(ev.RequestId, ev.Outcome, ev.Yes, ev.No, ev.Voters, time));
                 break;
 
-            case EvDamage or EvProjectileFired or EvProjectileHit or EvWeaponFire:
-                // Opt-in streams 16 to 18: only for the recorder
+            case EvDamage or EvProjectileFired or EvProjectileHit or EvWeaponFire or EvTvAim:
+                // Opt-in streams 16 to 18 and 23: only for the recorder
                 break;
         }
     }

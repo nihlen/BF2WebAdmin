@@ -22,6 +22,7 @@ public enum ReplayTrackKind
     Aim,
     Projectile,
     Shot,
+    TvAim,
     Trace,
     TraceTarget,
 }
@@ -33,10 +34,11 @@ public enum ReplayTrackKind
 public sealed class ReplaySegment
 {
     /// <summary>
-    /// Positions are in 5 mm, rotations in 1/100 degree, health in 1/1000, muzzle velocities in 0.1 m/s. A reader takes
-    /// them from the head (<see cref="ReplayScale"/>), so a later version can change them.
+    /// Positions are in 5 mm, rotations in 1/100 degree, health in 1/1000, muzzle velocities in 0.1 m/s, how far away the
+    /// point under a crosshair is in 0.1 m. A reader takes them from the head (<see cref="ReplayScale"/>), so a later version
+    /// can change them.
     /// </summary>
-    public const float PositionScale = 200, RotationScale = 100, HealthScale = 1000, VelocityScale = 10;
+    public const float PositionScale = 200, RotationScale = 100, HealthScale = 1000, VelocityScale = 10, DistanceScale = 10;
 
     /// <summary>
     /// Per kind the number of key values and of columns.
@@ -45,10 +47,12 @@ public sealed class ReplaySegment
     /// Aim: player | relative, flags, camera position 3, camera rotation 3, weapon position 3, weapon rotation 3.
     /// Projectile: id, template, owner | position 3, rotation 3.
     /// Shot: shooter, weapon, projectile | root, relative, rounds, origin 3, velocity 3.
+    /// TvAim: player | camera position 3, yaw and pitch from there to the point under the
+    /// crosshair, distance to it. A sample per message of the player's game: a tick can have several.
     /// Trace: id, template, shooter | position 3, lag ms. In the order of the EVNT chunk's "trace" events.
     /// TraceTarget: index of its trace, root, template | tested position 3, tested rotation 3.
     /// </summary>
-    public static readonly (int Keys, int Columns)[] Layout = [(2, 8), (1, 14), (1, 14), (3, 6), (3, 9), (3, 4), (3, 6)];
+    public static readonly (int Keys, int Columns)[] Layout = [(2, 8), (1, 14), (1, 14), (3, 6), (3, 9), (1, 6), (3, 4), (3, 6)];
 
     public uint FirstTick { get; init; }
     public uint LastTick { get; init; }

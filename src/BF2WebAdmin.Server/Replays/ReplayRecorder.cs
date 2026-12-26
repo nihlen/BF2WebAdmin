@@ -420,7 +420,8 @@ public sealed class ReplayRecorder
         var head = new ReplayHead(Guid.NewGuid().ToString("N")[..12], _server.Id, _server.Name, _server.Map?.Name ?? "", _server.Map?.GameMode ?? "",
             _time.GetUtcNow().AddSeconds(-(next - (double)first) / ReplayFile.TickRate), first, trigger, matchId,
             teams.FirstOrDefault(t => t.Id == 1)?.Name ?? "", teams.FirstOrDefault(t => t.Id == 2)?.Name ?? "",
-            new ReplayScale(ReplaySegment.PositionScale, ReplaySegment.RotationScale, ReplaySegment.HealthScale, ReplaySegment.VelocityScale));
+            new ReplayScale(ReplaySegment.PositionScale, ReplaySegment.RotationScale, ReplaySegment.HealthScale, ReplaySegment.VelocityScale,
+                ReplaySegment.DistanceScale));
         var queue = Channel.CreateUnbounded<(byte[]? Bytes, Part? Part, ReplayFoot Foot, bool Last)>(new UnboundedChannelOptions { SingleReader = true });
         var recording = new Recording(head, queue) { Since = since ?? first };
         var path = _store!.Register(head);
@@ -586,6 +587,9 @@ public sealed class ReplayRecorder
             switch (e)
             {
                 case EvWeaponFire ev:
+                    _buffer.Add(ev);
+                    break;
+                case EvTvAim ev:
                     _buffer.Add(ev);
                     break;
                 case EvProjectileCollision ev:

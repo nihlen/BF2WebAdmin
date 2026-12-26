@@ -20,6 +20,7 @@ import {
 import { forwardOf } from '../viewer/coords.ts'
 import { Drag } from '../viewer/drag.ts'
 import { hitTarget, type Launch, launchKeyTick } from './match.ts'
+import { indexAt } from './track.ts'
 import { type ProjectileTrack, TICK_RATE } from './types.ts'
 import { type PlayerSample, type Pose, makePose, type ReplayWorld } from './world.ts'
 
@@ -415,11 +416,25 @@ export class Rigs {
     return true
   }
 
+  /**
+   * A TV missile's camera, into `pose`: it swings after the missile from the launch on. After a jump that swing is worked
+   * out, so a paused link shows the picture its gunner had, with their crosshair on what they aimed at
+   */
+  private ride(state: ChaseState, subject: string, start: number, poseAt: (tick: number, out: Pose) => void, front: boolean, c: RigContext) {
+    const step = (tick: number, dt: number) => {
+      poseAt(tick, past)
+      chaseCamera(state, subject, past.position, past.quaternion, MISSILE_CAMERA, front, dt, this.groundAt(c), this.pose)
+    }
+    if (!c.jumped && state.valid && state.subject === subject) return step(c.tick, c.dt)
+    state.reset()
+    let t = start
+    for (; t < c.tick; t += 0.5) step(t, 0.5 / TICK_RATE)
+    step(c.tick, Math.max(c.tick - t + 0.5, 0) / TICK_RATE)
+  }
+
   /** The missile's own TV camera, as its gunner has it */
   tv(launch: Launch, c: RigContext, out: Frame) {
-    missilePose(launch, c.tick, c.world, a)
-    if (c.jumped) this.missileState.reset()
-    chaseCamera(this.missileState, `launch:${launch.index}`, a.position, a.quaternion, MISSILE_CAMERA, false, c.dt, this.groundAt(c), this.pose)
+    this.ride(this.missileState, `launch:${launch.index}`, launch.start, (t, pose) => missilePose(launch, t, c.world, pose), false, c)
     out.position.copy(this.pose.position)
     out.quaternion.copy(this.pose.quaternion)
     out.fov = this.fovDegrees(this.pose.fov, c)
@@ -611,7 +626,7 @@ export class Rigs {
 
     // Their TV missile's camera: the camera object rides on it. Bot gunners stay in the launcher's camera on the server
     // while the missile flies, although a client switches to it: then the missile's camera is worked out from its flight
-    let missile: { pose: Pose; inferred: boolean; track: ProjectileTrack } | null = null
+    let missile: { inferred: boolean; track: ProjectileTrack } | null = null
     let view = inside ? 1 : p.view
     if (gunner || camera.position.distanceTo(a.position) > 6) {
       for (const flight of world.flightsAt(tick)) {
@@ -622,13 +637,13 @@ export class Rigs {
         if (gunner && tick - track.ticks[0] < LAUNCH_TICKS) {
           // The server's camera moves between the launcher, the seat and the missile in these ticks: what it settles on
           const settled = this.settled(player, track, c)
-          missile = { pose, inferred: !settled.rides, track }
+          missile = { inferred: !settled.rides, track }
           if (settled.rides) {
             camera.position.copy(pose.position)
             camera.quaternion.copy(pose.quaternion)
           }
           if (!inside) view = settled.view
-        } else if (inLauncher || (camera.position.distanceTo(a.position) > 6 && pose.position.distanceTo(camera.position) < 8)) missile = { pose, inferred: inLauncher, track }
+        } else if (inLauncher || (camera.position.distanceTo(a.position) > 6 && pose.position.distanceTo(camera.position) < 8)) missile = { inferred: inLauncher, track }
       }
     }
     const key = `${player}:${p.root}:${view}:${missile ? (missile.inferred ? 'inferred' : 'tv') : ''}`
@@ -647,7 +662,8 @@ export class Rigs {
     const computed = () => this.take(c, out)
     if (missile) {
       if (missile.inferred || view === 3 || view === 4) {
-        chaseCamera(this.chaseState, `missile:${key}`, missile.pose.position, missile.pose.quaternion, MISSILE_CAMERA, front && !missile.inferred, c.dt, this.groundAt(c), this.pose)
+        const { track } = missile
+        this.ride(this.chaseState, `missile:${key}:${track.ticks[0]}`, track.ticks[0], (t, pose) => world.pose(track, Math.max(indexAt(track.ticks, t), 0), t, pose), front && !missile.inferred, c)
         computed()
       } else direct(MISSILE_CAMERA.insideFov)
       out.tv = true

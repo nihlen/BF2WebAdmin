@@ -59,6 +59,10 @@ public sealed class AdminSession
 
     /// <summary>The module answered Ok to the vote ballots stream: it has <see cref="CmdStartClientVote"/>.</summary>
     public bool ClientVotes { get; set; }
+
+    /// <summary>Whether the module has the TV aim stream; null until it was asked.</summary>
+    public bool? TvAims { get; set; }
+
     public int SequenceGaps { get; private set; }
     public DateTimeOffset ConnectedAt { get; } = DateTimeOffset.UtcNow;
 

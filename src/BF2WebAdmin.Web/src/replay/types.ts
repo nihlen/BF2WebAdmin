@@ -20,8 +20,9 @@ export interface ReplayHead {
   matchId: string | null
   team1: string
   team2: string
-  /** How many of the file's units make a metre, a degree, full health and 1 m/s; the decoded tracks are in those already */
-  scale?: { position: number; rotation: number; health: number; velocity: number }
+  /** How many of the file's units make a metre, a degree, full health, 1 m/s and a metre to a TV crosshair's point; the
+   *  decoded tracks are in those already */
+  scale?: { position: number; rotation: number; health: number; velocity: number; distance: number }
 }
 
 export interface ReplayPlayer {
@@ -142,6 +143,18 @@ export interface ProjectileTrack extends Track {
   rot: Float32Array
 }
 
+/** Where a gunner aimed their TV missiles, a sample per message of their game: it sends them while they hold fire, and a
+ *  tick can have several. The tick is the server's when it came; what the gunner saw then was older by their lag */
+export interface TvAimTrack extends Track {
+  player: number
+  /** The gunner's camera, world */
+  eye: Float32Array
+  /** From there to the point under the crosshair, world, unit length */
+  dir: Float32Array
+  /** How far away that point was, metres */
+  distance: Float32Array
+}
+
 /** Every launch the server made, bullets included: one entry per shooter, weapon and tick */
 export interface ShotTrack {
   ticks: Int32Array
@@ -203,6 +216,7 @@ export interface Replay {
   playerTracks: PlayerTrack[]
   aims: AimTrack[]
   projectiles: ProjectileTrack[]
+  tvAims: TvAimTrack[]
   shots: ShotTrack
   missiles: MissileTrace[]
 }

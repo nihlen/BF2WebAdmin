@@ -356,6 +356,7 @@ export function createMockReplay(roundCount = 5, seed = 7): Replay {
       player, ticks: a.ticks.i32(), relative: a.relative.u8(), flags: a.flags.u8(), camPos: a.camPos.f32(), camRot: a.camRot.f32(), weaponPos: a.weaponPos.f32(), weaponRot: a.weaponRot.f32(),
     })),
     projectiles,
+    tvAims: [],
     shots: {
       ticks: Int32Array.from(pick(shots.ticks)), shooter: Int16Array.from(pick(shots.shooter)), root: Int32Array.from(pick(shots.root)), weapon: Uint16Array.from(pick(shots.weapon)),
       projectile: Uint16Array.from(pick(shots.projectile)), rounds: Uint8Array.from(pick(shots.rounds)), origin: Float32Array.from(pick(shots.origin, 3)), velocity: Float32Array.from(pick(shots.velocity, 3)),

@@ -37,7 +37,7 @@ import { buildMatch, crewIndexOf, damageTaken, hitTarget, isAttackHeli, type Lau
 import { Ribbon, setRibbonResolution } from './ribbon'
 import { type Settings, withoutOverlays } from './settings'
 import { settleReplay } from './settle'
-import { cursorOf } from './tv-cursor'
+import { TvCursors } from './tv-cursor'
 import { type Replay, TICK_RATE, type VehicleTrack } from './types'
 import { makePose, ReplayWorld } from './world'
 
@@ -84,6 +84,7 @@ export class ReplayScene {
   readonly replay: Replay
   readonly match: Match
   readonly world: ReplayWorld
+  private readonly cursors: TvCursors
   readonly clock: PlaybackClock
   readonly hud = new HudStore()
   shots: Shot[]
@@ -149,6 +150,7 @@ export class ReplayScene {
     this.settings = settings
     this.match = buildMatch(replay)
     this.world = new ReplayWorld(replay, this.match)
+    this.cursors = new TvCursors(replay.tvAims)
     this.shots = this.plan()
     this.player = this.firstPlayer()
     this.clock = new PlaybackClock(replay.startTick, replay.endTick)
@@ -1089,10 +1091,10 @@ export class ReplayScene {
     return (last + (distance - profile[last]) / speed) / TICK_RATE
   }
 
-  /** Where the TV missile's gunner has the cursor in the picture (see cursorOf), before the launch in the middle; null when it is not a TV picture */
+  /** Where the TV missile's gunner has the cursor in the picture (see tv-cursor.ts), before the launch in the middle; null when it is not a TV picture */
   tvCursor(): { x: number; y: number } | null {
     if (!this.frame.tv) return null
-    return this.frame.riding ? cursorOf(this.frame.riding, this.clock.tick) : { x: 0, y: 0 }
+    return this.frame.riding ? this.cursors.at(this.frame.riding, this.clock.tick, MathUtils.degToRad(this.frame.fov)) : { x: 0, y: 0 }
   }
 
   private profile: number[] | null = null

@@ -12,6 +12,7 @@ import type {
   ReplayPlayer,
   ReplayRound,
   ShotTrack,
+  TvAimTrack,
   VehicleTrack,
 } from './types.ts'
 import { TICK_RATE } from './types.ts'
@@ -27,6 +28,7 @@ const LAYOUT = [
   [1, 14],
   [3, 6],
   [3, 9],
+  [1, 6],
   [3, 4],
   [3, 6],
 ] as const
@@ -35,8 +37,9 @@ const PLAYER = 1
 const AIM = 2
 const PROJECTILE = 3
 const SHOT = 4
-const TRACE = 5
-const TRACE_TARGET = 6
+const TV_AIM = 5
+const TRACE = 6
+const TRACE_TARGET = 7
 
 /** Samples of a projectile further apart than this are two flights: the server reuses ids */
 const MAX_GAP = 4
@@ -351,6 +354,7 @@ async function decode(bytes: Uint8Array, onProgress?: (fraction: number) => void
   const rotationUnit = 1 / (head.scale?.rotation ?? 50)
   const healthUnit = 1 / (head.scale?.health ?? 1000)
   const velocityUnit = 1 / (head.scale?.velocity ?? 10)
+  const distanceUnit = 1 / (head.scale?.distance ?? 10)
   let foot: ReplayFoot | null = null
   let endTick = 0
   const events: ReplayEvent[] = []
@@ -369,6 +373,7 @@ async function decode(bytes: Uint8Array, onProgress?: (fraction: number) => void
   const vehicles = new Map<string, Parts>()
   const players = new Map<string, Parts>()
   const aims = new Map<string, Parts>()
+  const tvAims = new Map<string, Parts>()
   const flights: Parts[] = []
   const openFlights = new Map<string, Parts>()
   const shotTracks: RawTrack[] = []
@@ -411,6 +416,7 @@ async function decode(bytes: Uint8Array, onProgress?: (fraction: number) => void
       for (const t of segment.tracks[VEHICLE]) add(vehicles, { ...t, key: [t.key[0], nameOf(t.key[1])] })
       for (const t of segment.tracks[PLAYER]) add(players, t)
       for (const t of segment.tracks[AIM]) add(aims, t)
+      for (const t of segment.tracks[TV_AIM]) add(tvAims, t)
       for (const t of segment.tracks[PROJECTILE]) {
         const key = [t.key[0], nameOf(t.key[1]), t.key[2]]
         const id = key.join()
@@ -524,6 +530,11 @@ async function decode(bytes: Uint8Array, onProgress?: (fraction: number) => void
         }),
       )
       .sort((a, b) => a.ticks[0] - b.ticks[0]),
+    tvAims: [...tvAims.values()].map((p): TvAimTrack => {
+      const dir = p.floats(3, 3, rotationUnit)
+      for (let at = 0; at < dir.length; at += 3) dir.set(bf2ToLocalFrame(dir[at], dir[at + 1], 0).subarray(6), at)
+      return { player: p.key[0], ticks: p.ticks(), eye: p.floats(0, 3, positionUnit), dir, distance: p.floats(5, 1, distanceUnit) }
+    }),
     shots: joinShots(shotTracks, vehicleTracks, positionUnit, velocityUnit),
     missiles,
   }

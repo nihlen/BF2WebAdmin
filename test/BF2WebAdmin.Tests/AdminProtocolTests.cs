@@ -146,6 +146,8 @@ public class AdminProtocolTests
         ["cmd_subscribe_ballots"] = new Subscribe(42, AdminStream.VoteBallots, 0, []),
         ["cmd_start_client_vote"] = new CmdStartClientVote(43, "Load layout §X?", 30, 0, [3, 7, 0, 255]),
         ["ev_vote_ballot"] = new EvVoteBallot(32, 10, 43, 7, EvVoteBallot.ChoiceYes),
+        ["cmd_subscribe_tv_aim"] = new Subscribe(44, AdminStream.TvAim, 0, []),
+        ["ev_tv_aim"] = new EvTvAim(34, 10, 7, 1819, new Vec3(210.5f, 199.25f, -112.0f), new Vec3(260.0f, 180.5f, -40.75f)),
         ["script_list"] = new ScriptList(33, [(7, "nasa"), (9, "dance")]),
         ["ev_script_finished"] = new EvScriptFinished(28, 10, 7, "nasa", EvScriptFinished.ReasonFinished, "{\"ticks\":90}", 90, 1234, 56),
         ["ev_script_event"] = new EvScriptEvent(29, 10, 7, EvScriptEvent.KindData, "{\"player\":3,\"y\":301.5}"),
@@ -162,7 +164,7 @@ public class AdminProtocolTests
     [Fact]
     public void GoldenFileHasEveryFrame()
     {
-        Assert.Equal(89, Golden.Count);
+        Assert.Equal(91, Golden.Count);
         Assert.Equal(Golden.Keys.OrderBy(k => k), SampleMessages().Keys.OrderBy(k => k));
     }
 
@@ -318,7 +320,7 @@ public class AdminProtocolTests
     [Fact]
     public void RejectsUnknownType()
     {
-        Assert.Equal(AdminErrorCode.UnknownType, Assert.Throws<AdminProtocolException>(() => AdminProtocol.Decode((AdminMessageType)0x1221, [])).Code);
+        Assert.Equal(AdminErrorCode.UnknownType, Assert.Throws<AdminProtocolException>(() => AdminProtocol.Decode((AdminMessageType)0x1222, [])).Code);
         Assert.Equal(AdminErrorCode.UnknownType, Assert.Throws<AdminProtocolException>(() => AdminProtocol.Decode((AdminMessageType)0x0001, [])).Code);
     }
 

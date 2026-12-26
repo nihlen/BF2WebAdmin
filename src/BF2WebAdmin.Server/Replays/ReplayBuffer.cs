@@ -11,6 +11,7 @@ public sealed class ReplayBuffer
 {
     private const int FullTurn = 360 * (int)ReplaySegment.RotationScale;
     private const int PoseTicks = 16;
+    private const double MaxDistance = 100_000;
 
     private sealed class Track(int[] key, int columns)
     {
@@ -18,10 +19,10 @@ public sealed class ReplayBuffer
         public readonly List<int> Ticks = [];
         public readonly List<int>[] Columns = Enumerable.Range(0, columns).Select(_ => new List<int>()).ToArray();
 
-        /// <summary>False when the track has this tick already: a frame sent twice.</summary>
-        public bool Start(uint tick)
+        /// <summary>False when the track has this tick already (a frame sent twice), unless a tick can have several samples.</summary>
+        public bool Start(uint tick, bool several = false)
         {
-            if (Ticks.Count > 0 && Ticks[^1] >= (int)tick)
+            if (Ticks.Count > 0 && (Ticks[^1] > (int)tick || Ticks[^1] == (int)tick && !several))
                 return false;
             Ticks.Add((int)tick);
             return true;
@@ -43,6 +44,8 @@ public sealed class ReplayBuffer
             AddAngle(Columns[column + 1], v.Y);
             AddAngle(Columns[column + 2], v.Z);
         }
+
+        public void AddAngle(int column, float degrees) => AddAngle(Columns[column], degrees);
 
         private static void AddAngle(List<int> values, float degrees)
         {
@@ -185,6 +188,22 @@ public sealed class ReplayBuffer
     }
 
     public void Add(EvWeaponFire shot) => _shots.Add(shot);
+
+    /// <summary>Where a gunner's camera was and the way to the point under the crosshair.</summary>
+    public void Add(EvTvAim aim)
+    {
+        var way = Minus(aim.Point, aim.Eye);
+        var distance = Math.Sqrt((double)way.X * way.X + (double)way.Y * way.Y + (double)way.Z * way.Z);
+        if (!double.IsFinite(distance) || distance < 0.01 || distance > MaxDistance)
+            return;
+        var track = Get(ReplayTrackKind.TvAim, aim.Player);
+        if (!track.Start(aim.Tick, several: true))
+            return;
+        track.AddPosition(0, aim.Eye);
+        track.AddAngle(3, (float)(Math.Atan2(way.X, way.Z) * 180 / Math.PI));
+        track.AddAngle(4, (float)(-Math.Asin(Math.Clamp(way.Y / distance, -1, 1)) * 180 / Math.PI));
+        track.Add(5, Scale((float)distance, ReplaySegment.DistanceScale));
+    }
 
     /// <summary>A missile's flight, with where every target was tested. Its other facts are the "trace" event's.</summary>
     public void Add(EvProjectileTrace e)

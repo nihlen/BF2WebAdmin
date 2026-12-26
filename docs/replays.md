@@ -1,7 +1,8 @@
 # Match replays (`.bf2r`)
 
 WebAdmin records matches at the game's 30 ticks a second into small files and plays them back in the browser
-(`/replays`). A recording needs nothing new on the game server: it is made of the admin channel's streams. This is not
+(`/replays`). It is made of the admin channel's streams. Everything but the TV missiles' crosshairs works with any
+module; those need one with stream 23 on an engine with its hook ([The TV crosshair](#the-tv-crosshair)). This is not
 `.replay` (the kill replay inside the game, [replay.md](replay.md)) and not the round paths in the database (4 Hz, which
 are still written: BF2v2 reads them).
 
@@ -29,9 +30,9 @@ The JSON shapes and the decoded tracks are in `src/BF2WebAdmin.Web/src/replay/ty
 ### Precision and size
 
 Every tick is kept: positions to 5 mm, rotations to 0.01 degree, the cameras and weapons in their vehicle's frame, the
-flights of TV missiles and rockets, every shot, every hit's damage, and for each TV missile where the server tested its
-targets (the blue hitboxes; the red ones are where the vehicles are). A 2v2 match with bots takes 18 KB a minute
-(22.6 minutes: 0.4 MB), so half an hour is well under a megabyte. The module sends a stream's latest frame only, so a few ticks are missing under
+flights of TV missiles and rockets, every shot, every hit's damage, every message of a TV gunner's crosshair, and for each
+TV missile where the server tested its targets (the blue hitboxes; the red ones are where the vehicles are). A 2v2 match with bots takes 20 KB a minute, of
+which a tenth is the crosshairs, so half an hour is well under a megabyte. The module sends a stream's latest frame only, so a few ticks are missing under
 load; the player blends over gaps of up to 4 ticks.
 
 ### How a segment is coded
@@ -61,7 +62,7 @@ change of `ReplayFile.Version` and of `format.ts`.** The units are in the head (
 - **Stopped by hand** holds for the rest of that match: its next rounds do not start a recording again. The next match
   records on its own.
 
-While it records, the module also sends `Damage`, `ProjectileFired`/`ProjectileHit` and `WeaponFire` events. The modules
+While it records, the module also sends `Damage`, `ProjectileFired`/`ProjectileHit`, `WeaponFire` and `TvAim` events. The modules
 and the live viewer see none of the difference: they get the same rates and projectiles as before.
 
 A minute is written when it is over. When WebAdmin stops it finishes the files; after a crash the store finishes a
@@ -115,7 +116,8 @@ and the values in `ahe_*.tweak`), with its field of view of 1.1 radians (63 degr
   wreck was last, until they spawn again.
 - **Fly-by:** the game's points and field of view. The next point comes when the helicopter has flown past, not on a timer.
 
-A jump into a chase or a death works out the seconds before, so that a paused link shows what playing up to there does.
+A jump into a chase, a death or a TV missile's camera works out the seconds before, so that a paused link shows what
+playing up to there does.
 Orbit, versus, tactical, the camera behind a missile and the one at a hit are not in the game; "Field of view" in the View
 panel is for them and the free camera.
 
@@ -130,11 +132,31 @@ Both leave a miss 0.6 s after it has passed its target, or, when it came near no
 A TV missile's explosion whitens the picture (`src/replay/flash.ts`): fully for the gunner who
 steers it, less with the distance for a camera near it.
 
-The **TV cursor is not in a recording**. The server gets the gunner's aim as an event which the admin channel does not
-send, so the player estimates it from how fast the missile turns (`src/replay/tv-cursor.ts`): a missile turns in proportion
-to how far the cursor is from the middle, up to its limit. A cursor further out than that looks the same as one at the
-limit, and before the launch it is shown in the middle. The server applies a player's steering in bursts, a turn in one
+### The TV crosshair
+
+A gunner's game tells the server where to steer: while they hold fire it sends where their camera is and the point under
+the crosshair. The module passes these messages on (`TvAim`, stream 23) and a recording has all of them (`tvAims`), exact to
+the file's units. They say where in the world the crosshair was, not where on the screen, nor of what moment the picture
+was: the gunner sees the missile later than the server flies it. `src/replay/tv-cursor.ts` gets both from the flight:
+
+1. It moves the game's missile camera along the recorded flight. That camera hangs behind the missile and swings after it by
+   6 a second, so in a turn it looks to where the missile was heading a sixth of a second before.
+2. The moment of a message is when that camera was where the message's was.
+3. The message's direction in that camera is the crosshair's place in the picture, shown at that moment. A replay's picture
+   is then the one the gunner had, with the crosshair on the same spot of the screen and of the ground.
+
+On real shots recorded from the game's own client in October 2026, that camera looked where the game's did to about half a
+degree (the median; 1.5 % of the picture's height).
+
+Nothing is sent while fire is not held: the crosshair then stays where it was last, and before the launch it is in the
+middle. A message whose camera was nowhere near the missile (a bot aims from where it likes) counts for the tick it came.
+
+A flight without any message (an older module or engine, or a gunner who never held fire) gets an **estimate** from how
+fast the missile turns: it turns in proportion to how far the crosshair is from the middle, up to its limit. A crosshair
+further out than that looks the same as one at the limit. The server applies a player's steering in bursts, a turn in one
 tick and none in the next, so the estimate is an average over about a tenth of a second to each side.
+
+### Its controls and the game's HUD
 
 `H` goes from everything to only the game's own HUD, then to no HUD, and back; in the last two the player's plates, trails
 and marks are gone too. `Esc` brings everything back.

@@ -8,7 +8,7 @@ namespace BF2WebAdmin.Server.Replays;
 // The JSON parts of a replay file, with the names and shapes of the web UI's src/replay/types.ts
 
 /// <summary>How many of a segment's units make a metre, a degree, full health and 1 m/s.</summary>
-public sealed record ReplayScale(float Position, float Rotation, float Health, float Velocity);
+public sealed record ReplayScale(float Position, float Rotation, float Health, float Velocity, float Distance);
 
 public sealed record ReplayHead(string Id, string ServerId, string ServerName, string Map, string Mode, DateTimeOffset StartedAt, uint StartTick,
     string Trigger, Guid? MatchId, string Team1, string Team2, ReplayScale Scale);

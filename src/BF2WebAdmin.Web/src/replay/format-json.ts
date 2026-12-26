@@ -30,7 +30,7 @@ export function readHead(v: unknown): ReplayHead {
   return {
     id: text(o.id), serverId: text(o.serverId), serverName: text(o.serverName), map: text(o.map), mode: text(o.mode), startedAt: text(o.startedAt), startTick: number(o.startTick),
     trigger: o.trigger === 'manual' ? 'manual' : 'match', matchId: orNull(o.matchId, text), team1: text(o.team1), team2: text(o.team2),
-    ...(scale && { scale: { position: unit(scale.position), rotation: unit(scale.rotation), health: unit(scale.health), velocity: unit(scale.velocity) } }),
+    ...(scale && { scale: { position: unit(scale.position), rotation: unit(scale.rotation), health: unit(scale.health), velocity: unit(scale.velocity), distance: unit(scale.distance) } }),
   }
 }
 

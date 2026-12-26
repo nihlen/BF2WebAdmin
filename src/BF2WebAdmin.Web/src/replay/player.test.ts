@@ -12,7 +12,9 @@ import { launchText, plainText } from './format-text.ts'
 import { settleFlights, settleReplay, steadyCamera } from './settle.ts'
 import { computeStats } from './stats.ts'
 import { indexAt, presentAt, samplePosition, sampleRotation, sampleVelocity } from './track.ts'
-import { cursorOf } from './tv-cursor.ts'
+import { crosshairPoints, estimatedCursor, TvCursors } from './tv-cursor.ts'
+import { ChaseState, chaseCamera, MISSILE_CAMERA } from '../viewer/cameras.ts'
+import { rotToQuaternion, vecToWorld } from '../viewer/coords.ts'
 import { Drag } from '../viewer/drag.ts'
 import type { PlayerTrack, Replay } from './types.ts'
 import { readUrlState, writeUrlState } from './url-state.ts'
@@ -494,7 +496,88 @@ test('a TV launch goes from the launcher to the missile, although the server has
   }
 })
 
-test('the TV cursor moves smoothly although the server steers in bursts', () => {
+/** A flight the server turns in bursts, and what a client that sees it `lag` ticks late sends while its gunner holds fire */
+function steeredFlight(lag: number, crosshair: (tick: number) => { x: number; y: number }, held: (tick: number) => boolean) {
+  const n = 120
+  const first = 1000
+  const pos = new Float32Array(n * 3)
+  const rot = new Float32Array(n * 3)
+  const at = [120, 230, -60]
+  let [yaw, pitch] = [170, 3]
+  for (let i = 0; i < n; i++) {
+    pos.set(at, i * 3)
+    rot.set([yaw > 180 ? yaw - 360 : yaw, pitch, 0], i * 3)
+    const c = crosshair(first + i)
+    if (i % 2) yaw += (c.x * 216 * 2) / 30
+    if (i % 2) pitch += (c.y * 216 * 2) / 30
+    const forward = vecToWorld([0, 0, 1]).applyQuaternion(rotToQuaternion([yaw, pitch, 0]))
+    at[0] += forward.x * 4
+    at[1] += forward.y * 4
+    at[2] -= forward.z * 4
+  }
+  const flight = { id: 77, template: 'agm114_hellfire_tv', owner: 3, ticks: Int32Array.from({ length: n }, (_, i) => first + i), pos, rot }
+
+  // The client: the viewer's own chase camera, drawn five times a tick
+  const [state, pose] = [new ChaseState(), { position: new Vector3(), quaternion: new Quaternion(), fov: 0 }]
+  const [ticks, eye, dir]: number[][] = [[], [], []]
+  for (let step = 0; step < (n - 1) * 5; step++) {
+    const i = Math.floor(step / 5)
+    const u = (step % 5) / 5
+    const position = vecToWorld(Array.from({ length: 3 }, (_, a) => pos[i * 3 + a] + (pos[i * 3 + 3 + a] - pos[i * 3 + a]) * u))
+    const rotation = rotToQuaternion(Array.from(rot.subarray(i * 3, i * 3 + 3))).slerp(rotToQuaternion(Array.from(rot.subarray(i * 3 + 3, i * 3 + 6))), u)
+    chaseCamera(state, 'missile', position, rotation, MISSILE_CAMERA, false, 1 / 150, -1000, pose)
+    const seen = first + step / 5
+    if (step % 5 || !held(seen)) continue
+    const c = crosshair(seen)
+    const h = 2 * Math.tan(0.3)
+    const to = new Vector3(c.x * h, -c.y * h, -1).applyQuaternion(pose.quaternion).normalize()
+    ticks.push(seen + lag)
+    eye.push(pose.position.x, pose.position.y, -pose.position.z)
+    dir.push(to.x, to.y, -to.z)
+  }
+  const aim = { player: 3, ticks: Int32Array.from(ticks), eye: Float32Array.from(eye), dir: Float32Array.from(dir), distance: new Float32Array(ticks.length).fill(300) }
+  return { flight, aim }
+}
+
+test('the TV crosshair is where the gunner had it, at the moment they saw it', () => {
+  const crosshair = (t: number) => ({ x: 0.17 * Math.sin((t - 1000) / 14), y: 0.12 * Math.sin((t - 1000) / 9 + 1) })
+  for (const lag of [0, 3, 9]) {
+    const { flight, aim } = steeredFlight(lag, crosshair, () => true)
+    const points = crosshairPoints(flight, [aim])!
+    assert.ok(points.ticks.length > 100)
+    points.ticks.forEach((t, i) => {
+      const c = crosshair(t)
+      assert.ok(Math.hypot(points.x[i] - c.x, points.y[i] - c.y) < 0.012, `lag ${lag}, tick ${t}: ${points.x[i]}/${points.y[i]} for ${c.x}/${c.y}`)
+    })
+    const cursors = new TvCursors([aim])
+    for (let t = 1003; t < 1115; t += 0.5) {
+      const [seen, c] = [cursors.at(flight, t), crosshair(t)]
+      assert.ok(Math.hypot(seen.x - c.x, seen.y - c.y) < 0.012, `lag ${lag}, tick ${t}: ${seen.x}/${seen.y} for ${c.x}/${c.y}`)
+    }
+  }
+})
+
+test('the TV crosshair stands still while fire is not held, and is estimated when nothing was sent', () => {
+  const crosshair = (t: number) => ({ x: t < 1050 ? 0.1 : -0.1, y: 0 })
+  const { flight, aim } = steeredFlight(4, crosshair, (t) => t < 1040 || t > 1070)
+  const cursors = new TvCursors([aim])
+  assert.ok(Math.abs(cursors.at(flight, 1050).x - 0.1) < 0.012)
+  assert.ok(Math.abs(cursors.at(flight, 1065).x - 0.1) < 0.012)
+  assert.ok(Math.abs(cursors.at(flight, 1080).x + 0.1) < 0.012)
+  // What comes once the missile has exploded, with the camera still there, moves nothing
+  const [x, y, z] = aim.dir.subarray(aim.dir.length - 3)
+  const after = { ...aim, ticks: Int32Array.of(...aim.ticks, 1125), eye: Float32Array.of(...aim.eye, ...flight.pos.subarray(119 * 3)), dir: Float32Array.of(...aim.dir, x, y + 0.2, z) }
+  assert.deepEqual(crosshairPoints(flight, [after]), crosshairPoints(flight, [aim]))
+  // Another player's, or of another time, is not this one's
+  for (const other of [{ ...aim, player: 4 }, { ...aim, ticks: aim.ticks.map((t) => t + 5000) }]) {
+    assert.equal(crosshairPoints(flight, [other]), null)
+    assert.deepEqual(new TvCursors([other]).at(flight, 1030), estimatedCursor(flight, 1030))
+  }
+  // A picture twice as wide as it is high shows less from top to bottom
+  assert.ok(cursors.at(flight, 1030, 0.5).x > 0.11)
+})
+
+test('the estimated TV cursor moves smoothly although the server steers in bursts', () => {
   // Every second tick has all the turning of two, as with a real player: 10 a second to the right, then as much to the left
   const n = 90
   const rot = new Float32Array(n * 3)
@@ -503,13 +586,13 @@ test('the TV cursor moves smoothly although the server steers in bursts', () => 
     rot.set([rot[i * 3 - 3] + rate / 30, rot[i * 3 - 2] + (i <= 6 ? 0 : 1.7 / 30), 0], i * 3)
   }
   const track = { ticks: Int32Array.from({ length: n }, (_, i) => 1000 + i), rot }
-  assert.deepEqual(cursorOf(track, 990), { x: 0, y: 0 })
-  assert.ok(Math.abs(cursorOf(track, 1030).x - 10 / 216) < 0.002)
-  assert.ok(Math.abs(cursorOf(track, 1075).x + 10 / 216) < 0.002)
-  assert.ok(Math.abs(cursorOf(track, 1030).y) < 0.001)
-  let last = cursorOf(track, 1000).x
+  assert.deepEqual(estimatedCursor(track, 990), { x: 0, y: 0 })
+  assert.ok(Math.abs(estimatedCursor(track, 1030).x - 10 / 216) < 0.002)
+  assert.ok(Math.abs(estimatedCursor(track, 1075).x + 10 / 216) < 0.002)
+  assert.ok(Math.abs(estimatedCursor(track, 1030).y) < 0.001)
+  let last = estimatedCursor(track, 1000).x
   for (let t = 1000.5; t < 1089; t += 0.5) {
-    const { x } = cursorOf(track, t)
+    const { x } = estimatedCursor(track, t)
     assert.ok(Math.abs(x - last) < 0.009, `${t}: ${x - last}`)
     last = x
   }

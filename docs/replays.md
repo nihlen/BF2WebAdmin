@@ -4,7 +4,7 @@ WebAdmin records matches at the game's 30 ticks a second into small files and pl
 (`/replays`). It is made of the admin channel's streams. Everything but the TV missiles' crosshairs works with any
 module; those need one with stream 23 on an engine with its hook ([The TV crosshair](#the-tv-crosshair)). This is not
 `.replay` (the kill replay inside the game, [replay.md](replay.md)) and not the round paths in the database (4 Hz, which
-are still written: BF2v2 reads them).
+are still written: BF2v2's simple player reads them).
 
 ## Coordinates
 
@@ -196,6 +196,15 @@ the player has its own.
 
 The TV picture's black and white and its grain are drawn in WebGL (`tv-picture.ts`), so a clip and a saved picture have
 them too. As a CSS filter with the grain on the HUD's canvas they took Firefox down to 12 frames a second at 2560x1280.
+
+### The player on another site
+
+`src/replay/player.tsx` (`ReplayPlayer`) knows nothing of the admin UI: it gets a function that loads the recording, a way
+back, and whether to show the chat. `src/pages/replay.tsx` is WebAdmin's page around it. **BF2v2 has a copy** of it, made by
+`npm run sync-replay-player` in its `app/`, which follows the imports of `player.tsx` and `read.ts`: copy it again after a
+change to the player, and before WebAdmin records in a changed format. What the player imports must stay free of the web
+API, the router and the hub, and `src/lib/static-assets.ts` is replaced there: a new export in it is needed there too.
+BF2v2 reads the recordings through `/api/replays` with the API key.
 
 ## The arena assets
 

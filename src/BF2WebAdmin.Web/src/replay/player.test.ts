@@ -409,14 +409,16 @@ test('the Havoc is an attack helicopter', () => {
 
 test('a link opens at the very tick, standing still when it was or shows a missile', () => {
   for (const launch of match.launches) {
-    const state = { tick: launchKeyTick(launch) - replay.startTick, player: 1, camera: 'impact', shot: launch.index, paused: false }
+    const state = { tick: launchKeyTick(launch) - replay.startTick, round: null, player: 1, camera: 'impact', shot: launch.index, paused: false }
     assert.deepEqual(readUrlState(`?${writeUrlState(state)}`), { ...state, paused: true })
   }
-  const playing = { tick: 1234.56, player: -1, camera: 'auto', shot: null, paused: false }
+  const playing = { tick: 1234.56, round: null, player: -1, camera: 'auto', shot: null, paused: false }
   assert.deepEqual(readUrlState(`?${writeUrlState(playing)}`), playing)
   assert.equal(readUrlState(`?${writeUrlState({ ...playing, paused: true })}`).paused, true)
   // Links from before
-  assert.deepEqual(readUrlState('?t=50.1&player=3&cam=chase'), { tick: 1503, player: 3, camera: 'chase', shot: null, paused: false })
+  assert.deepEqual(readUrlState('?t=50.1&player=3&cam=chase'), { tick: 1503, round: null, player: 3, camera: 'chase', shot: null, paused: false })
+  // From outside the player
+  assert.equal(readUrlState('?round=3').round, 3)
   assert.equal(readUrlState('?t=x').tick, null)
 })
 

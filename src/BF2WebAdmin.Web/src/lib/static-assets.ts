@@ -39,3 +39,6 @@ export const smallMinimapUrl = (map: string) => `${viewerAssets()}/arena/${map.t
 
 /** The folder with maps/, models/ and templates/ of the 3D viewer and the map builder */
 export const viewerAssets = () => current.viewerBaseUrl
+
+/** The decoder of the models' Draco-compressed meshes, with the site itself (public/viewer/draco) */
+export const DRACO = '/viewer/draco/'

@@ -1,9 +1,10 @@
 import { TICK_RATE } from './types.ts'
 
 // What a link to a moment holds: ?tick=<ticks from the start>&player=<id>&cam=<camera>&shot=<missile>&paused=1. The tick
-// is exact: a hit is one tick, and a tick later its boxes are gone. Older links have ?t=<seconds>.
+// is exact: a hit is one tick, and a tick later its boxes are gone. Older links have ?t=<seconds>. ?round=<number> is a
+// round's start, for links from outside the player.
 
-export type UrlState = { tick: number | null; player: number; camera: string | null; shot: number | null; paused: boolean }
+export type UrlState = { tick: number | null; round: number | null; player: number; camera: string | null; shot: number | null; paused: boolean }
 
 const number = (query: URLSearchParams, name: string) => {
   const text = query.get(name)
@@ -17,6 +18,7 @@ export function readUrlState(search: string): UrlState {
   const shot = number(query, 'shot')
   return {
     tick: number(query, 'tick') ?? (seconds === null ? null : seconds * TICK_RATE),
+    round: number(query, 'round'),
     player: number(query, 'player') ?? -1,
     camera: query.get('cam'),
     shot,

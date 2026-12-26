@@ -29,10 +29,10 @@ import {
 } from 'three'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { viewerAssets } from '@/lib/static-assets'
+import { DRACO, viewerAssets } from '@/lib/static-assets'
 import { HeliModel as SimpleHeli } from '@/viewer/helis'
 import { MissileModel } from '@/viewer/models'
-import { DRACO, disposeTree } from '@/viewer/world'
+import { disposeTree } from '@/viewer/world'
 import { GAME_TO_LINEAR } from './arena-shading'
 
 // The replay viewer's helicopters, missile and rocket, built from the game's meshes by tools/arena-models into

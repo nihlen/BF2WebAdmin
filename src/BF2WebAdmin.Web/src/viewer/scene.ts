@@ -51,8 +51,8 @@ import { HeliModel } from './helis'
 import { findPart, type HitboxSet, HitboxModel, loadHitboxes, facesNear, partMesh } from './hitboxes'
 import { Explosion, MissileModel } from './models'
 import { SpectatorControls } from './spectator'
-import { viewerAssets } from '@/lib/static-assets'
-import { DEFAULT_HORIZON_COLOR, DRACO, DEFAULT_SEA_LEVEL, disposeTree, FOG_DENSITY, loadMapWorld } from './world'
+import { DRACO, viewerAssets } from '@/lib/static-assets'
+import { DEFAULT_HORIZON_COLOR, DEFAULT_SEA_LEVEL, disposeTree, FOG_DENSITY, loadMapWorld } from './world'
 
 // The 3D viewer's scene: the live stream (LiveBuffer) drawn at any tick, a player's own view, and a selected missile's
 // hit/miss replay with its targets where they were ("red") and where the server tested them ("blue"). Ported from

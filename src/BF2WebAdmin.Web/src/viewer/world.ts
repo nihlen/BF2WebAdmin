@@ -21,13 +21,11 @@ import {
 } from 'three'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { viewerAssets } from '@/lib/static-assets'
+import { DRACO, viewerAssets } from '@/lib/static-assets'
 
 // The map's world as the 3D viewer and the map builder draw it: the terrain and static objects (map.glb under viewerAssets(), built by
 // BF2v2 tools/replay-map/build_map.py), the sky dome and the sea. A map without a 3D build gets a flat ground.
 
-/** The Draco decoder (Google's, Apache 2.0) is served by WebAdmin itself */
-export const DRACO = '/viewer/draco/'
 export const DEFAULT_SEA_LEVEL = 141.4
 export const FOG_DENSITY = 0.0005
 export const DEFAULT_HORIZON_COLOR = '#b1bad0'

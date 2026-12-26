@@ -1,5 +1,6 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '@/api/client'
+import { readReplay } from './read'
 import type { Replay, ReplaySummary } from './types'
 
 // The replays' web API (docs/replays.md) and the ways a replay is opened: from the server, or a file of the visitor's own.
@@ -113,33 +114,7 @@ export const LOCAL_ID = 'local'
 let localFile: File | null = null
 export const setLocalReplay = (file: File) => (localFile = file)
 
-async function download(url: string, signal: AbortSignal, onProgress: (share: number) => void) {
-  const response = await request(url, { signal })
-  const total = Number(response.headers.get('content-length')) || 0
-  if (!response.body) return new Uint8Array(await response.arrayBuffer())
-  const chunks: Uint8Array[] = []
-  let length = 0
-  const reader = response.body.getReader()
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    chunks.push(value)
-    length += value.length
-    // Compressed on the way, more comes out than the header says
-    if (total) onProgress(Math.min(length / total, 1))
-  }
-  const bytes = new Uint8Array(length)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.length
-  }
-  return bytes
-}
-
-export class NoLocalReplayError extends Error {}
-
-/** Loads and decodes a replay. The first half of the progress is the download, the second the decoding */
+/** Loads and decodes a replay */
 export async function openReplay(id: string, signal: AbortSignal, onProgress: (share: number) => void): Promise<Replay> {
   if (isMockId(id)) {
     const { createMockReplay } = await import('./mock')
@@ -149,15 +124,9 @@ export async function openReplay(id: string, signal: AbortSignal, onProgress: (s
     if (id.startsWith('mock-') && !/^mock-\d+$/.test(id)) replay.head.map = id.slice(5)
     return replay
   }
-  let bytes: Uint8Array
   if (id === LOCAL_ID) {
-    if (!localFile) throw new NoLocalReplayError('The file is no longer open')
-    bytes = new Uint8Array(await localFile.arrayBuffer())
-  } else bytes = await download(replayFileUrl(id), signal, (share) => onProgress(share * 0.6))
-  signal.throwIfAborted()
-  const { decodeReplay } = await import('./format')
-  const replay = await decodeReplay(bytes, (share) => onProgress(0.6 + share * 0.4))
-  signal.throwIfAborted()
-  onProgress(1)
-  return replay
+    if (!localFile) throw new Error('A file from your computer is only kept until the page is reloaded. Open it again.')
+    return readReplay(new Response(localFile), signal, onProgress)
+  }
+  return readReplay(await request(replayFileUrl(id), { signal }), signal, onProgress)
 }

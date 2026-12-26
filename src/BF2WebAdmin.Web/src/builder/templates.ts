@@ -19,8 +19,7 @@ import {
 } from 'three'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { type GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { viewerAssets } from '@/lib/static-assets'
-import { DRACO } from '@/viewer/world'
+import { DRACO, viewerAssets } from '@/lib/static-assets'
 
 // The static objects a builder can place: one GLB per object template (tools/builder-assets), listed in catalog.json
 // with its bounds in its own frame (BF2 metres, [x, height, z]).

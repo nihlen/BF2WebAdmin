@@ -275,7 +275,7 @@ const toggles: { title: string; items: [BooleanSetting, string][] }[] = [
   { title: 'Playback', items: [['skipDead', 'Skip the time between rounds'], ['autoSlow', 'Slow motion on kills']] },
 ]
 
-export function ViewPanel({ onClose }: { onClose: () => void }) {
+export function ViewPanel({ onClose, chat }: { onClose: () => void; chat: boolean }) {
   const settings = useSettings()
   const range = (id: 'fov' | 'sensitivity', label: string, min: number, max: number, step: number, text: string) => (
     <label className="flex items-center gap-3 px-3 py-1 text-[13px]">
@@ -290,7 +290,7 @@ export function ViewPanel({ onClose }: { onClose: () => void }) {
         {toggles.map((group) => (
           <fieldset key={group.title} className="pb-1.5">
             <legend className="px-3 pt-1.5 pb-0.5 text-[12px] font-semibold text-white/55">{group.title}</legend>
-            {group.items.map(([name, label]) => (
+            {group.items.filter(([name]) => chat || name !== 'chat').map(([name, label]) => (
               <label key={name} className="flex cursor-pointer items-center gap-2.5 px-3 py-[3px] text-[13px] hover:bg-white/6">
                 <input type="checkbox" className="size-3.5 accent-white" checked={settings[name]} onChange={(e) => updateSettings({ [name]: e.target.checked })} />
                 {label}

@@ -94,6 +94,9 @@ are included; it records the commit and the changed paths in its `app\source.txt
 - Local commits are allowed. Don't push, and don't open PRs or issues, unless the author asks.
 - `src/BF2WebAdmin.Server/commands.txt` lists the chat commands; BF2v2 reads it from GitHub's `master`. Update it
   with every command change (a debug build of the server writes it at startup); `CommandTests` fails when it is stale.
+- BF2v2 has a copy of the replay player (`src/BF2WebAdmin.Web/src/replay` and what it imports). After a change to it, run
+  `npm run sync-replay-player` in BF2v2's `app/` and tell the author that BF2v2 changed too; a changed file format or
+  `/api/replays` must reach BF2v2 first ([docs/replays.md](docs/replays.md), "The player on another site").
 - Port 16567 is reserved for the author's sessions. WebAdmin's admin-channel port must never be 16567.
 - In the localtest, run `play-2v2.ps1 -Mode Status` before you stop, restart or republish anything. The author may be
   playing.

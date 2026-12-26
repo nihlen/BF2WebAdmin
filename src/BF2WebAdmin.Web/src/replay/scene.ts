@@ -1071,7 +1071,6 @@ export class ReplayScene {
       camera: this.mode,
       shot: this.shownMode,
       cameraLabel: this.frame.label,
-      tv: this.frame.tv,
       observed,
       range,
       launch: this.launch?.index ?? null,

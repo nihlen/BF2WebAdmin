@@ -86,18 +86,3 @@ function Reading({ value, unit, wide }: { value: number; unit: string; wide?: bo
     </span>
   )
 }
-
-/** The TV sight. The game draws it for 4:3 and stretches it on a wide screen */
-export function TvSight() {
-  const tv = useHudState((s) => s.tv)
-  if (!tv) return null
-  return (
-    <svg className="pointer-events-none absolute inset-0 size-full" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-hidden>
-      <g fill="none" stroke="white" strokeWidth="0.28" opacity="0.85" transform="translate(50 50) scale(1.3333 1) translate(-50 -50)">
-        <path d="M50 38v8M50 54v8M38 50h8M54 50h8" />
-        <rect x="44" y="44" width="12" height="12" />
-        <path d="M25 30v-5h5M75 30v-5h-5M25 70v5h5M75 70v5h-5" />
-      </g>
-    </svg>
-  )
-}

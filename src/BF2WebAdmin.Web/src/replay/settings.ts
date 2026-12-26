@@ -24,7 +24,6 @@ export type Settings = {
   range: boolean
   /** Black and white TV pictures */
   tvFilter: boolean
-  tvSight: boolean
   /** The game's own HUD in the pilot's, the gunner's and the TV picture */
   gameHud: boolean
   /** The controls go when the mouse rests while it plays */
@@ -50,7 +49,6 @@ const defaults: Settings = {
   crewPanels: true,
   range: true,
   tvFilter: true,
-  tvSight: true,
   gameHud: true,
   autoHide: true,
   skipDead: true,

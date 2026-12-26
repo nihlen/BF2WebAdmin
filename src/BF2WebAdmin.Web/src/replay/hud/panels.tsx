@@ -267,7 +267,7 @@ export function StatsPanel({ onClose }: { onClose: () => void }) {
 type BooleanSetting = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
 const toggles: { title: string; items: [BooleanSetting, string][] }[] = [
   { title: 'On the helicopters', items: [['plates', 'Names and health'], ['xray', 'Silhouettes through terrain (X)'], ['trails', 'Flight trails'], ['missileTrails', 'TV missile paths'], ['aimLines', 'Aim lines'], ['hitboxes', 'Hitboxes'], ['effects', 'Tracers, smoke and explosions']] },
-  { title: 'On the screen', items: [['crewPanels', 'Crew panels'], ['minimap', 'Minimap'], ['killFeed', 'Kill feed'], ['chat', 'Chat'], ['range', 'Distance and TV flight time'], ['gameHud', 'Battlefield 2 HUD in first person'], ['tvSight', 'TV sight'], ['tvFilter', 'Black and white TV picture'], ['autoHide', 'Hide the controls while it plays']] },
+  { title: 'On the screen', items: [['crewPanels', 'Crew panels'], ['minimap', 'Minimap'], ['killFeed', 'Kill feed'], ['chat', 'Chat'], ['range', 'Distance and TV flight time'], ['gameHud', 'Battlefield 2 HUD in first person'], ['tvFilter', 'Black and white TV picture'], ['autoHide', 'Hide the controls while it plays']] },
   { title: 'Playback', items: [['skipDead', 'Skip the time between rounds'], ['autoSlow', 'Slow motion on kills']] },
 ]
 

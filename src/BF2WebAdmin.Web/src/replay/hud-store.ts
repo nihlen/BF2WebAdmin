@@ -50,7 +50,6 @@ export type HudState = {
   /** The camera the auto-director shows */
   shot: CameraMode
   cameraLabel: string
-  tv: boolean
   observed: HudObserved
   /** Metres between the crews and seconds a TV missile needs for them, null out of its reach */
   range: { distance: number; seconds: number | null } | null
@@ -60,7 +59,7 @@ export type HudState = {
 
 export const initialHud: HudState = {
   ready: false, tick: 0, playing: false, speed: 1, effectiveSpeed: 1, replaying: false, loop: null, loopStart: null, round: -1, roundClock: 0, live: false, crews: null, kills: [], chat: [],
-  banner: null, camera: 'auto', shot: 'versus', cameraLabel: '', tv: false, observed: null, range: null, launch: null, fps: 0,
+  banner: null, camera: 'auto', shot: 'versus', cameraLabel: '', observed: null, range: null, launch: null, fps: 0,
 }
 
 export class HudStore {

@@ -13,7 +13,7 @@ import { formatTicks, mapTitle } from '@/replay/format-text'
 import { SceneContext, useHudState, useScene } from '@/replay/hud/context'
 import { cameras, Controls, type Panel } from '@/replay/hud/controls'
 import { CrewPanel } from '@/replay/hud/crew-panel'
-import { Chat, KillFeed, Observed, TvSight } from '@/replay/hud/feed'
+import { Chat, KillFeed, Observed } from '@/replay/hud/feed'
 import { GameHud } from '@/replay/hud/game-hud'
 import { gameHudBars, gameHudGap } from '@/replay/hud/game-hud/assets'
 import { type HudMode, HudModeNote, hudModes } from '@/replay/hud/hud-mode'
@@ -198,11 +198,11 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   const [fullscreen, setFullscreen] = useState(false)
   const [clipping, setClipping] = useState(false)
   const recorder = useRef<MediaRecorder | null>(null)
-  // The game's own HUD is in the picture: what would double it makes room
+  // The game's own HUD is in the picture: what is at the bottom moves above its bars
   const [gameHud, setGameHud] = useState(false)
   const controls = useRef<HTMLDivElement>(null)
-  const { playing, camera, tv, player, launch, still } = useHudState((s) => ({
-    playing: s.playing, camera: s.camera, tv: s.tv, player: s.observed?.id ?? -1, launch: s.launch, still: s.playing ? -1 : s.tick,
+  const { playing, camera, player, launch, still } = useHudState((s) => ({
+    playing: s.playing, camera: s.camera, player: s.observed?.id ?? -1, launch: s.launch, still: s.playing ? -1 : s.tick,
   }))
   const { replay, match } = scene
 
@@ -378,9 +378,17 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   }, [scene, pickPlayer, toggleFullscreen, showHud])
 
   useEffect(() => {
-    // The game's TV effect: black becomes 0.16 and white 0.75
-    scene.canvas.style.filter = tv && settings.tvFilter ? 'grayscale(1) contrast(0.65) brightness(0.91)' : ''
-  }, [scene, tv, settings.tvFilter])
+    // The game's TV effect: black becomes 0.16 and white 0.75. On the very frame the picture changes, which the HUD's state
+    // is up to a twelfth of a second behind
+    const frame = () => {
+      const filter = scene.view.tv && settings.tvFilter ? 'grayscale(1) contrast(0.65) brightness(0.91)' : ''
+      if (filter !== shown) scene.canvas.style.filter = shown = filter
+    }
+    let shown: string | null = null
+    frame()
+    scene.onFrame.add(frame)
+    return () => void scene.onFrame.delete(frame)
+  }, [scene, settings.tvFilter])
 
   const close = () => setPanel(null)
   const away = settings.autoHide && idle && playing && !panel
@@ -388,7 +396,6 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   return (
     <div className={cn('pointer-events-none absolute inset-0 flex flex-col', away && 'cursor-none')} data-observed={player}>
       {hud !== 'none' && (settings.gameHud || hud === 'game') && <GameHud above={controls} onShow={setGameHud} />}
-      {hud !== 'none' && settings.tvSight && !gameHud && <TvSight />}
       {hudChanges > 0 && <HudModeNote key={hudChanges} mode={hud} />}
       {hud === 'full' && (
         <>
@@ -417,13 +424,13 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
             <div className="flex flex-col gap-2">
               {settings.chat && <div className="replay-tall max-sm:mb-14"><Chat /></div>}
               <div className="replay-tall max-sm:hidden"><AnalysisLegend /></div>
-              {settings.crewPanels && !gameHud && <div className="replay-tall max-sm:hidden"><CrewPanel index={0} /></div>}
+              {settings.crewPanels && <div className="replay-tall max-sm:hidden"><CrewPanel index={0} /></div>}
             </div>
             {/* Between the game's bars, where nothing of its HUD is */}
             <div className={gameHud ? cn('replay-tall absolute top-full left-1/2 flex -translate-x-1/2 items-center justify-center transition-opacity duration-300 max-sm:hidden', away && 'opacity-0') : 'absolute bottom-2 left-1/2 -translate-x-1/2'} style={gameHud ? gameHudGap : undefined}>
               <Observed compact={gameHud} />
             </div>
-            {settings.crewPanels && !gameHud && <div className="replay-tall max-sm:hidden"><CrewPanel index={1} /></div>}
+            {settings.crewPanels && <div className="replay-tall max-sm:hidden"><CrewPanel index={1} /></div>}
           </div>
 
           {/* Positioned, or the game's HUD is painted over it */}

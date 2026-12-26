@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Quaternion, Vector3 } from 'three'
 import { makeFrame, missilePose, type OrbitInput, Rigs } from './cameras.ts'
+import { builtMatrix, builtObjects, standsAt } from './built.ts'
 import { PlaybackClock } from './clock.ts'
 import { launchPriority, planShots, shotAt } from './director.ts'
 import { type HullMesh, hullDistance, hullMesh, measureHulls } from './hull.ts'
-import { buildMatch, isAttackHeli, launchKeyTick, type Match, passedNear, rideEnd, roundIndexAt, scoreAt, steeredUntil, summaryCrews } from './match.ts'
+import { buildMatch, crewTitles, hasPlayers, isAttackHeli, launchKeyTick, type Match, passedNear, rideEnd, roundIndexAt, scoreAt, steeredUntil, summaryCrews } from './match.ts'
 import { createMockReplay } from './mock.ts'
 import { launchText, plainText } from './format-text.ts'
 import { settleFlights, settleReplay, steadyCamera } from './settle.ts'
@@ -16,7 +17,7 @@ import { crosshairPoints, estimatedCursor, TvCursors } from './tv-cursor.ts'
 import { ChaseState, chaseCamera, MISSILE_CAMERA } from '../viewer/cameras.ts'
 import { rotToQuaternion, vecToWorld } from '../viewer/coords.ts'
 import { Drag } from '../viewer/drag.ts'
-import type { PlayerTrack, Replay } from './types.ts'
+import type { PlayerTrack, Replay, ReplayEvent } from './types.ts'
 import { readUrlState, writeUrlState } from './url-state.ts'
 import { makePose, ReplayWorld } from './world.ts'
 
@@ -356,6 +357,32 @@ test('a mid-air collision is a kill per crew', () => {
   const t = r.rounds[1].startTick + 400
   addEvents(r, ...[0, 2, 1, 3].map((victim) => kill(t, victim, -1, '')))
   assert.deepEqual(buildMatch(r).kills.filter((k) => k.t === t).map((k) => [k.victims, k.victimCrew, k.counts]), [[[0, 1], 0, false], [[2, 3], 1, false]])
+})
+
+test("the map builder's objects stand from when they were built until they are removed or moved", () => {
+  const house = { id: 1, template: 'House_01', p: [10, 150, 20], r: [90, 0, 0] }
+  const events: ReplayEvent[] = [
+    { t: 100, k: 'build', removed: [], added: [house, { ...house, id: 2, template: 'crate' }] },
+    { t: 200, k: 'build', removed: [1], added: [{ ...house, p: [30, 150, 20] }] },
+    { t: 300, k: 'build', removed: [1, 2, 7], added: [] },
+    { t: 300, k: 'build', removed: [], added: [{ ...house, id: 3 }] },
+  ]
+  const built = builtObjects({ events })
+  assert.deepEqual(built.map((o) => [o.template, o.position[0], o.from, o.to]), [['house_01', 10, 100, 200], ['crate', 10, 100, 300], ['house_01', 30, 200, 300], ['house_01', 10, 300, Infinity]])
+  assert.deepEqual([99, 100, 199, 200].map((tick) => standsAt(built[0], tick)), [false, true, true, false])
+  // Turned to the east, what was to the north of its middle is to the east of it (north is -z in the scene)
+  const north = new Vector3(0, 0, -5).applyMatrix4(builtMatrix(built[0]))
+  assert.ok(north.distanceTo(new Vector3(15, 150, -20)) < 1e-6, `${north.toArray()}`)
+})
+
+test('a recording of one player alone has one crew', () => {
+  const r = structuredClone(replay)
+  r.rounds = []
+  r.players = r.players.slice(0, 1)
+  r.playerTracks = r.playerTracks.filter((t) => t.id === 0)
+  const m = buildMatch(r)
+  assert.deepEqual(m.crews.map(hasPlayers), [true, false])
+  assert.deepEqual(crewTitles(m), ['WA'])
 })
 
 test('two crews of one clan have different names', () => {

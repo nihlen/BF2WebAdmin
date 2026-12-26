@@ -6,6 +6,8 @@ import { loadRoads, StaticObjects } from './arena-objects'
 import { ArenaPack, loadMeta } from './arena-pack'
 import { Heights, Terrain } from './arena-terrain'
 import { loadSkyAndWater } from './arena-water'
+import type { BuiltObject } from './built'
+import { BuiltModels } from './built-models'
 
 // The replay player's world. A map with an arena build (tools/arena-map) gets that; another one the live viewer's map
 // (viewer/world.ts), which has the same coordinates.
@@ -15,26 +17,28 @@ export interface Arena {
   seaLevel: number
   /** Terrain meshes, for raycasts (camera collision, tracer ends) */
   ground: Object3D[]
-  /** Static objects, for raycasts */
-  objects: Object3D[]
+  /** Static objects, the map builder's that stand there now too, for raycasts */
+  readonly objects: Object3D[]
   /** In the group, direction and colour set from the map's sky */
   sun: DirectionalLight
   /** Height of the terrain or the sea at a three.js world position; cheap */
   heightAt(x: number, z: number): number
   /** False: no arena build for this map, it is the live viewer's world */
   hasArena: boolean
-  /** Every frame: the sky follows the camera, the water moves, levels of detail */
-  update(camera: Camera, dt: number): void
+  /** Every frame: the sky follows the camera, the water moves, levels of detail, what is built at the tick */
+  update(camera: Camera, dt: number, tick: number): void
   setQuality(q: 'low' | 'high'): void
   dispose(): void
 }
 
 /**
  * Loads a map's world into the scene and sets the scene's background and fog. Without an arena build (tools/arena-map)
- * it is the live viewer's map. An abort rejects with an AbortError
+ * it is the live viewer's map. An abort rejects with an AbortError.
+ * `built` is what the map builder had on it during the recording
  */
 export async function loadArena(
   map: string,
+  built: BuiltObject[],
   scene: Scene,
   renderer: WebGLRenderer,
   onProgress: (loaded: number, total: number) => void,
@@ -42,12 +46,12 @@ export async function loadArena(
 ): Promise<Arena> {
   const base = `${viewerAssets()}/arena/${map.toLowerCase()}`
   const meta = await loadMeta(base, signal)
-  if (!meta) return loadFallback(map, scene, onProgress, signal)
+  if (!meta) return loadFallback(map, built, scene, onProgress, signal)
   const pack = await ArenaPack.load(base, meta, onProgress, signal)
-  return buildArena(pack, scene, renderer, signal)
+  return buildArena(pack, built, scene, renderer, signal)
 }
 
-async function buildArena(pack: ArenaPack, scene: Scene, renderer: WebGLRenderer, signal: AbortSignal): Promise<Arena> {
+async function buildArena(pack: ArenaPack, built: BuiltObject[], scene: Scene, renderer: WebGLRenderer, signal: AbortSignal): Promise<Arena> {
   const { meta } = pack
   const disposables: { dispose(): void }[] = []
   /** Everything loads side by side; what is ready is disposed of again when another part fails */
@@ -64,10 +68,13 @@ async function buildArena(pack: ArenaPack, scene: Scene, renderer: WebGLRenderer
     keep(pack.texture('sun', { grey: true })),
     keep(pack.texture('sky', { grey: true })),
   ])
+  // What the level itself has (nearly everything that can be built) looks as it does on the map
+  const own = new Set(meta.templates.map((t) => t.name))
   const parts = await Promise.allSettled([
     keep(Terrain.load(pack, renderer, heights, sunMap, skyMap)),
-    keep(StaticObjects.load(pack, renderer)),
+    keep(StaticObjects.load(pack, renderer, built.filter((o) => own.has(o.template)))),
     keep(loadSkyAndWater(pack, sunMap)),
+    keep(BuiltModels.load(built.filter((o) => !own.has(o.template)))),
   ])
   const failed = parts.find((p) => p.status === 'rejected')
   if (failed || signal.aborted) {
@@ -75,8 +82,8 @@ async function buildArena(pack: ArenaPack, scene: Scene, renderer: WebGLRenderer
     signal.throwIfAborted()
     throw failed!.reason
   }
-  const [terrain, objects, sea] = parts.map((p) => (p as PromiseFulfilledResult<unknown>).value) as [
-    Terrain, StaticObjects, Awaited<ReturnType<typeof loadSkyAndWater>>,
+  const [terrain, objects, sea, models] = parts.map((p) => (p as PromiseFulfilledResult<unknown>).value) as [
+    Terrain, StaticObjects, Awaited<ReturnType<typeof loadSkyAndWater>>, BuiltModels,
   ]
   const [roads, grass] = await Promise.all([keep(loadRoads(pack, renderer, terrain.lightUniforms)), keep(loadGrass(pack, terrain))])
 
@@ -85,7 +92,7 @@ async function buildArena(pack: ArenaPack, scene: Scene, renderer: WebGLRenderer
   // For what is lit by three.js's lights, the helicopters: the arena's own materials have the game's light in them
   const sun = new DirectionalLight('#ffe9cf', 3)
   sun.position.fromArray(meta.sun.direction).multiplyScalar(1000)
-  group.add(sun, sun.target, sea.sky, terrain.outer, terrain.mesh, roads.mesh, grass.mesh, ...objects.meshes, sea.water)
+  group.add(sun, sun.target, sea.sky, terrain.outer, terrain.mesh, roads.mesh, grass.mesh, ...objects.meshes, models.group, sea.water)
   scene.add(group)
   const fog = new FogExp2(meta.fog.color, meta.fog.density)
   scene.fog = fog
@@ -96,16 +103,19 @@ async function buildArena(pack: ArenaPack, scene: Scene, renderer: WebGLRenderer
     group,
     seaLevel: meta.seaLevel,
     ground: [terrain.mesh],
-    objects: objects.solid,
+    get objects() {
+      return [...objects.solid, ...models.shown]
+    },
     sun,
     hasArena: true,
     heightAt: (x, z) => heights.at(x, z),
-    update(camera, dt) {
+    update(camera, dt, tick) {
       camera.updateMatrixWorld()
       camera.getWorldPosition(sea.sky.position)
       sea.time.value += dt
       terrain.update(camera)
-      objects.update(camera, dt)
+      objects.update(camera, dt, tick)
+      models.update(tick)
       grass.update(camera, dt, (x, z) => heights.ground(x, z))
     },
     setQuality(q) {
@@ -125,7 +135,7 @@ async function buildArena(pack: ArenaPack, scene: Scene, renderer: WebGLRenderer
   }
 }
 
-async function loadFallback(map: string, scene: Scene, onProgress: (loaded: number, total: number) => void, signal: AbortSignal): Promise<Arena> {
+async function loadFallback(map: string, built: BuiltObject[], scene: Scene, onProgress: (loaded: number, total: number) => void, signal: AbortSignal): Promise<Arena> {
   const group = new Group()
   const sun = new DirectionalLight('#fff4e0', 2.2)
   sun.position.set(-500, 900, 400)
@@ -145,6 +155,13 @@ async function loadFallback(map: string, scene: Scene, onProgress: (loaded: numb
     dispose()
     signal.throwIfAborted()
   }
+  const models = await BuiltModels.load(built)
+  if (signal.aborted) {
+    models.dispose()
+    dispose()
+    signal.throwIfAborted()
+  }
+  group.add(models.group)
   onProgress(1, 1)
   group.updateMatrixWorld(true)
 
@@ -155,7 +172,9 @@ async function loadFallback(map: string, scene: Scene, onProgress: (loaded: numb
     group,
     seaLevel: world.seaLevel,
     ground: world.ground,
-    objects: world.objects,
+    get objects() {
+      return [...world.objects, ...models.shown]
+    },
     sun,
     hasArena: false,
     heightAt(x, z) {
@@ -163,10 +182,14 @@ async function loadFallback(map: string, scene: Scene, onProgress: (loaded: numb
       const hit = ray.intersectObjects(world.ground, false)[0]
       return Math.max(world.seaLevel, hit ? hit.point.y : -Infinity)
     },
-    update(camera) {
+    update(camera, _dt, tick) {
       if (world.sky) camera.getWorldPosition(world.sky.position)
+      models.update(tick)
     },
     setQuality() {},
-    dispose,
+    dispose() {
+      models.dispose()
+      dispose()
+    },
   }
 }

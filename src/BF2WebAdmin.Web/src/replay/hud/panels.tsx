@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils'
 import type { CameraMode } from '../cameras'
 import { CURRENT_COLOR, HIT_COLOR, PARTS_COLOR, SWEEP_COLOR, TESTED_COLOR } from '../colors'
 import { formatTicks, launchText, mapTitle, metres, teamVar, weaponName } from '../format-text'
-import { type Launch, launchKeyTick, playerName, shortName } from '../match'
+import { hasPlayers, type Launch, launchKeyTick, playerName, shortName } from '../match'
 import type { ReplayScene } from '../scene'
 import { type Settings, updateSettings, useSettings } from '../settings'
 import { computeStats } from '../stats'
@@ -185,7 +185,7 @@ export function StatsPanel({ onClose }: { onClose: () => void }) {
   const table = 'w-full whitespace-nowrap text-[13px] [&_tbody_tr]:border-t [&_tbody_tr]:border-white/8 [&_th]:px-2 [&_th]:py-1 [&_th]:text-right [&_th]:text-[12px] [&_th]:font-medium [&_th]:text-white/55'
 
   return (
-    <PanelFrame title={`${mapTitle(replay.head.map)}: ${match.crews[0].name} ${score[0]}, ${match.crews[1].name} ${score[1]}`} onClose={onClose} className="max-h-full w-[880px] max-w-full">
+    <PanelFrame title={[mapTitle(replay.head.map), match.crews.filter(hasPlayers).map((c) => (match.rounds.length ? `${c.name} ${score[c.index]}` : c.name)).join(', ')].filter(Boolean).join(': ')} onClose={onClose} className="max-h-full w-[880px] max-w-full">
       <div className="replay-scroll min-h-0 overflow-auto px-3 pb-3">
         {match.scoreFrom > 0 && <p className="px-2 pb-1.5 text-[12.5px] text-white/60">Recorded from round {match.scoreFrom} on: the rounds before are not in the score.</p>}
         <table className={table}>

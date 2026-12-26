@@ -455,6 +455,82 @@ public sealed class MatchReplayTests : IDisposable
         Assert.Equal([0, 0, 1], Read().Events.Single(e => (string)e["k"]! == "death")["p"]!.AsArray().Select(v => (double)v!));
     }
 
+    private static ReplayObject Built(int id, string template = "house_01", float x = 0) => new(id, template, new Vec3(x, 150, 200), new Vec3(90, 0, 0));
+
+    private static string Text(JsonNode build) =>
+        $"-{string.Join(',', build["removed"]!.AsArray())} +{string.Join(',', build["added"]!.AsArray().Select(o => $"{o!["id"]}@{o["p"]![0]}"))}";
+
+    [Fact]
+    public async Task ARecordingBeginsWithWhatIsBuiltAndHasEveryChange()
+    {
+        var store = Store();
+        var server = await WithPlayerAsync(store);
+        var tick = FirstTick;
+        server.Recorder.OnBuilt("dalian_2_v_2", [Built(1)]);
+        server.Recorder.OnBuilt("dalian_2_v_2", [Built(1), Built(2, x: 12.3456f)]);
+        server.Recorder.Start("manual");
+        for (; tick < FirstTick + 10; tick++)
+            await TickAsync(server, tick);
+        // The same again (somebody was resynced), one moved, one added, all removed
+        server.Recorder.OnBuilt("dalian_2_v_2", [Built(1), Built(2, x: 12.3456f)]);
+        server.Recorder.OnBuilt("dalian_2_v_2", [Built(1, x: 5), Built(2, x: 12.3456f), Built(3)]);
+        await TickAsync(server, tick++);
+        server.Recorder.OnBuilt("dalian_2_v_2", []);
+        await TickAsync(server, tick);
+        server.Recorder.Stop();
+        await server.Recorder.LastWrite;
+
+        var (head, _, events, _) = Read();
+        var builds = events.Where(e => (string)e["k"]! == "build").ToList();
+        Assert.Equal(["- +1@0,2@12.346", "-1 +1@5,3@0", "-1,2,3 +"], builds.Select(Text));
+        Assert.Equal([head.StartTick, tick - 2, tick - 1], builds.Select(b => (uint)b["t"]!));
+        Assert.Equal("house_01", (string)builds[0]["added"]![0]!["template"]!);
+        Assert.Equal([90, 0, 0], builds[0]["added"]![0]!["r"]!.AsArray().Select(v => (double)v!));
+    }
+
+    [Fact]
+    public async Task TheSecondsBeforeAMatchHaveWhatWasBuiltThen()
+    {
+        var store = Store();
+        var server = await WithPlayerAsync(store);
+        var tick = FirstTick;
+        server.Recorder.OnBuilt("dalian_2_v_2", [Built(1)]);
+        server.Recorder.Arm();
+        for (; tick < FirstTick + 200; tick++)
+            await TickAsync(server, tick);
+        server.Recorder.OnBuilt("dalian_2_v_2", [Built(2)]);
+        var changed = tick - 1;
+        for (; tick < FirstTick + 400; tick++)
+            await TickAsync(server, tick);
+        server.Recorder.OnRoundStart(MakeRound(server));
+        await TickAsync(server, tick++);
+        await TickAsync(server, tick);
+        server.Recorder.OnClosed();
+        await server.Recorder.LastWrite;
+
+        var (head, _, events, _) = Read();
+        var builds = events.Where(e => (string)e["k"]! == "build").ToList();
+        Assert.Equal(["- +1@0", "-1 +2@0"], builds.Select(Text));
+        Assert.Equal([head.StartTick, changed], builds.Select(b => (uint)b["t"]!));
+    }
+
+    [Fact]
+    public async Task ANewMapDoesNotBeginWithTheOldOnesObjects()
+    {
+        var store = Store();
+        var server = await WithPlayerAsync(store);
+        await server.UpdateMapAsync(new Map { Name = "dalian_2_v_2", GameMode = "gpm_cq", Size = 16 }, "CH", "US", DateTimeOffset.UtcNow);
+        await TickAsync(server, FirstTick);
+        await TickAsync(server, FirstTick + 1);
+        server.Recorder.OnBuilt("some_other_map", [Built(1)]);
+        server.Recorder.Start("manual");
+        await TickAsync(server, FirstTick + 2);
+        await TickAsync(server, FirstTick + 3);
+        server.Recorder.Stop();
+        await server.Recorder.LastWrite;
+        Assert.DoesNotContain(Read().Events, e => (string)e["k"]! == "build");
+    }
+
     [Fact]
     public async Task ASnapshotTellsWhoReplacedWhom()
     {

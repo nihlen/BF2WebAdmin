@@ -17,6 +17,9 @@ public enum RecordingState
 /// <summary>GET /api/servers/{serverId}/recording.</summary>
 public sealed record RecordingDto(string State, string? ReplayId, DateTimeOffset? StartedAt, string? Trigger, bool AutoRecord);
 
+/// <summary>An object of the map builder that stands on the map, by its item's id. Rotation is yaw, pitch and roll.</summary>
+public sealed record ReplayObject(int Id, string Template, Vec3 Position, Vec3 Rotation);
+
 /// <summary>
 /// Records one game server into .bf2r files (docs/replays.md). While it is armed or records it has the admin channel's
 /// streams at 30 Hz, with the rockets, the shots and the damage. The stream and event methods run on the admin channel's
@@ -46,7 +49,8 @@ public sealed class ReplayRecorder
     /// <summary>A round that is open this long was dropped (a player left or said "pad"): nobody tells the recorder.</summary>
     private const uint DroppedRoundTicks = 30 * 60 * ReplayFile.TickRate;
 
-    private sealed record Part(ReplayBuffer Buffer, uint LastTick, List<object> Events);
+    /// <param name="Built">What was built when it began.</param>
+    private sealed record Part(ReplayBuffer Buffer, uint LastTick, List<object> Events, IReadOnlyList<ReplayObject> Built);
 
     private sealed class Recording(ReplayHead head, Channel<(byte[]? Bytes, Part? Part, ReplayFoot Foot, bool Last)> queue)
     {
@@ -78,6 +82,12 @@ public sealed class ReplayRecorder
     private string? _map;
     private readonly Dictionary<int, byte> _seats = new();
     private Guid? _matchId;
+
+    /// <summary>What the map builder has on which map: a new map's recording must not begin with the old one's.</summary>
+    private (string? Map, IReadOnlyList<ReplayObject> Objects) _built = (null, []);
+
+    /// <summary>What was built when <see cref="_buffer"/> began.</summary>
+    private IReadOnlyList<ReplayObject> _builtBefore = [];
 
     /// <summary>The match whose recording somebody stopped by hand: its next rounds do not start one again.</summary>
     private Guid? _declinedMatchId;
@@ -345,7 +355,11 @@ public sealed class ReplayRecorder
             return changed;
         }
 
-        _buffer ??= new ReplayBuffer(next);
+        if (_buffer == null)
+        {
+            _buffer = new ReplayBuffer(next);
+            _builtBefore = Built;
+        }
 
         if (_startRequest is { } request)
         {
@@ -399,8 +413,9 @@ public sealed class ReplayRecorder
 
     private void Cut(uint next)
     {
-        var part = new Part(_buffer!, _tick, _events);
+        var part = new Part(_buffer!, _tick, _events, _builtBefore);
         _buffer = new ReplayBuffer(next, _buffer);
+        _builtBefore = Built;
         _events = [];
         if (_recording != null)
         {
@@ -431,15 +446,18 @@ public sealed class ReplayRecorder
         recording.LastRoundTick = next;
         _logger.LogInformation("Recording {ServerId}: replay {ReplayId} started ({Trigger})", _server.Id, head.Id, trigger);
 
-        var joins = new List<object>();
+        var opening = new List<object>();
         foreach (var player in _server.Players)
-            joins.Add(Join(recording, player, first));
+            opening.Add(Join(recording, player, first));
+        var built = _armedParts.Count > 0 ? _armedParts.Peek().Built : _builtBefore;
+        if (built.Count > 0)
+            opening.Add(Build(first, built, []));
         // After the players: the list then names them from the start
         queue.Writer.TryWrite(([.. ReplayFile.Header, .. ReplayFile.JsonChunk(ReplayFile.Head, head)], null, Foot(recording, first), false));
         if (_armedParts.Count > 0)
-            _armedParts.Peek().Events.InsertRange(0, joins);
+            _armedParts.Peek().Events.InsertRange(0, opening);
         else
-            _events.InsertRange(0, joins);
+            _events.InsertRange(0, opening);
         while (_armedParts.TryDequeue(out var part))
             Write(part);
 
@@ -477,7 +495,7 @@ public sealed class ReplayRecorder
         if (_buffer != null)
         {
             _buffer.CloseTick();
-            Write(new Part(_buffer, Math.Max(_tick, _buffer.FirstTick), _events), last: true);
+            Write(new Part(_buffer, Math.Max(_tick, _buffer.FirstTick), _events, _builtBefore), last: true);
         }
 
         recording.Queue.Writer.Complete();
@@ -616,6 +634,32 @@ public sealed class ReplayRecorder
             }
         }
     }
+
+    // ---------------------------------------------------------------- the map builder, on its thread
+
+    /// <summary>The map builder's objects changed. A recording has them from its start on, then what changes.</summary>
+    public void OnBuilt(string? map, IReadOnlyList<ReplayObject> objects)
+    {
+        lock (_lock)
+        {
+            var before = _built.Objects.ToHashSet();
+            var added = objects.Where(o => !before.Contains(o)).ToList();
+            var removed = before.Except(objects).Select(o => o.Id).ToList();
+            _built = (map, objects);
+            if (_buffer != null && (added.Count > 0 || removed.Count > 0))
+                _events.Add(Build(_tick, added, removed));
+        }
+    }
+
+    private IReadOnlyList<ReplayObject> Built =>
+        _built.Map == null || _map == null || _built.Map.Equals(_map, StringComparison.OrdinalIgnoreCase) ? _built.Objects : [];
+
+    /// <summary>One that was moved is removed and added, with the same id.</summary>
+    private static object Build(uint tick, IReadOnlyList<ReplayObject> added, IReadOnlyList<int> removed) => new
+    {
+        t = tick, k = "build", removed,
+        added = added.Select(o => new { id = o.Id, template = o.Template, p = Pos(o.Position, 3), r = Pos(o.Rotation) }).ToArray(),
+    };
 
     private readonly Dictionary<uint, List<EvProjectileCollision>> _collisions = new();
 

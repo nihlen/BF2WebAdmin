@@ -86,6 +86,14 @@ function readEvent(o: Fields): ReplayEvent | TraceEvent | null {
       return { t, k: 'destroyed', root: number(o.root), template: text(o.template), attacker: number(o.attacker), p: point(o.p) }
     case 'score':
       return { t, k: 'score', player: number(o.player), score: number(o.score), kills: number(o.kills), deaths: number(o.deaths) }
+    case 'build':
+      return {
+        t, k: 'build', removed: list(o.removed ?? []).map(number),
+        added: list(o.added ?? []).map((a) => {
+          const x = fields(a)
+          return { id: number(x.id), template: text(x.template), p: needed(point(x.p)), r: needed(point(x.r)) }
+        }),
+      }
     case 'mark':
       return { t, k: 'mark', label: text(o.label) }
     case 'trace':

@@ -1,15 +1,15 @@
 import { heliName, teamVar } from '../format-text'
-import { shortName } from '../match'
+import { hasPlayers, shortName } from '../match'
 import { cn } from '@/lib/utils'
 import { useHudState, useScene } from './context'
 import { HeliIcon, WeaponIcon } from './icons'
 
-/** One crew's helicopter: health, the TV missile's reload, and the pilot and gunner to pick by clicking or 1-4 */
+/** One crew's helicopter (nothing for a crew without players): health, the TV missile's reload, and the pilot and gunner to pick by clicking or 1-4 */
 export function CrewPanel({ index }: { index: 0 | 1 }) {
   const scene = useScene()
   const crew = useHudState((s) => s.crews?.[index] ?? null)
   const observed = useHudState((s) => s.observed?.id ?? -1)
-  if (!crew) return null
+  if (!crew || !hasPlayers(scene.match.crews[index])) return null
   const right = index === 1
   const color = teamVar(crew.team)
   const health = Math.round(crew.health * 100)

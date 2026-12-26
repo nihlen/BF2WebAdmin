@@ -20,6 +20,7 @@ import {
 import { type ArenaPack, arrayTexture, type Group, type LayerKind, type Range, type Template } from './arena-pack'
 import { arenaMaterial, FRAGMENT_HEAD, FRAGMENT_TAIL, uniform, type Uniforms, VERTEX_HEAD, VERTEX_TAIL } from './arena-shading'
 import { TERRAIN_LIGHT } from './arena-terrain'
+import { type BuiltObject, builtMatrix, standsAt } from './built'
 
 // tools/arena-map/build_arena.py: POSITION_STEP, UV_STEP, LIGHTMAP_UV_STEP
 const POSITION_STEP = 1 / 256
@@ -236,6 +237,8 @@ interface Placed {
   parts: { batch: Batch; id: number; near: number; far: number }[]
   far: boolean
   visible: boolean
+  /** One of the map builder's: only there for some ticks */
+  built: BuiltObject | null
 }
 
 class Batch {
@@ -291,13 +294,14 @@ export class StaticObjects {
     materials.leaf.uniforms.uTime = this.time
   }
 
-  static async load(pack: ArenaPack, renderer: WebGLRenderer) {
+  /** `built`: the map builder's objects, of the level's templates */
+  static async load(pack: ArenaPack, renderer: WebGLRenderer, built: BuiltObject[]) {
     const { meta } = pack
     const layers = (kind: LayerKind, options?: { repeat?: boolean; coverage?: number }) =>
       arrayTexture(pack, renderer, meta.sizes[kind], Array.from({ length: meta.layers[kind] }, (_, i) => ({ name: `${kind}${i}` })), options)
     const normalSize: [number, number] = [meta.sizes.detail[0] / 2, meta.sizes.detail[1] / 2]
     const pages = Array.from({ length: meta.lightmapPages }, (_, i) => [{ name: `objectSun${i}` }, { name: `objectSky${i}` }]).flat()
-    const [solidGeometry, cutoutGeometry, leafGeometry, rows, base, detail, normal, dirt, crack, leaf, light] = await Promise.all([
+    const [solidGeometry, cutoutGeometry, leafGeometry, levelRows, base, detail, normal, dirt, crack, leaf, light] = await Promise.all([
       objectGeometry(pack, 'solid'),
       objectGeometry(pack, 'cutout'),
       objectGeometry(pack, 'leaf'),
@@ -333,6 +337,9 @@ export class StaticObjects {
         { tLeaf: uniform(leaf), uTreeSun: uniforms.uTreeSun, uTreeAmbient: uniforms.uTreeAmbient, uSunDirection: sunDirection },
         LEAF_VERTEX, LEAF_FRAGMENT, { side: DoubleSide, alphaToCoverage: true }),
     }
+    const rows = new Float32Array(levelRows.length + built.length * ROW)
+    rows.set(levelRows)
+    built.forEach((o, i) => rows.set(builtRow(o, meta.templates.findIndex((t) => t.name === o.template)), levelRows.length + i * ROW))
     const count = rows.length / ROW
     const geometries = { solid: solidGeometry, cutout: cutoutGeometry, leaf: leafGeometry }
     const groups = Object.keys(geometries) as Group[]
@@ -359,7 +366,7 @@ export class StaticObjects {
         batch.mesh.setMatrixAt(id, matrix)
         parts.push({ batch, id, near, far: template.far[group] ?? near })
       }
-      placed.push({ template, position: new Vector3(m[9], m[10], m[11]), row, parts, far: false, visible: true })
+      placed.push({ template, position: new Vector3(m[9], m[10], m[11]), row, parts, far: false, visible: true, built: built[i - levelRows.length / ROW] ?? null })
     }
     const objects = new StaticObjects(placed, rows, batches, materials, [base, detail, normal, dirt, crack, leaf, light])
     for (const p of placed) objects.write(p)
@@ -387,7 +394,7 @@ export class StaticObjects {
     this.materials[0].needsUpdate = true
   }
 
-  update(camera: Camera, dt: number) {
+  update(camera: Camera, dt: number, tick: number) {
     this.time.value += dt
     camera.getWorldPosition(this.eye)
     for (const p of this.placed) {
@@ -396,7 +403,7 @@ export class StaticObjects {
       const reach = plant ? 80 + radius * 9 : 60 + radius * 9
       const far = p.far ? distance > reach * 0.92 : distance > reach * 1.08
       // Smaller than a couple of pixels
-      const visible = distance < radius * (p.visible ? 330 : 310)
+      const visible = distance < radius * (p.visible ? 330 : 310) && (!p.built || standsAt(p.built, tick))
       if (far !== p.far) {
         p.far = far
         for (const { batch, id, near, far: farGeometry } of p.parts) batch.mesh.setGeometryIdAt(id, far ? farGeometry : near)
@@ -417,6 +424,13 @@ export class StaticObjects {
     for (const m of this.materials) m.dispose()
     for (const t of this.textures) t.dispose()
   }
+}
+
+/** An instance's row for an object that is not in the level: in the full sun, without lightmaps, as the game has it */
+function builtRow(o: BuiltObject, template: number) {
+  const e = builtMatrix(o).elements
+  const none = [0, 0, 0, 0, -1]
+  return [template, e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10], e[12], e[13], e[14], ...none, ...none, 1]
 }
 
 async function objectGeometry(pack: ArenaPack, group: Group) {

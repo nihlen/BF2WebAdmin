@@ -561,6 +561,12 @@ export function summaryCrews(summary: Pick<ReplaySummary, 'rounds' | 'players'>)
   return crews
 }
 
+/** Whether a crew has anybody: a recording by hand can be of one player alone */
+export const hasPlayers = (crew: Crew) => crew.members.length > 0
+
+/** The names of the crews that played, for titles */
+export const crewTitles = (match: Pick<Match, 'crews'>) => match.crews.filter(hasPlayers).map((c) => c.name)
+
 /** Both crews' names. Two of one clan: with their pilot's name, which stays with them when the teams swap */
 export function crewNames(players: string[][], fallbacks: [string, string]) {
   const names = players.map((p, i) => crewName(p, fallbacks[i]))

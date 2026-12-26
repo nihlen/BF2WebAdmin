@@ -24,6 +24,7 @@ import { disposeTree } from '@/viewer/world'
 import { MissileAnalysis } from './analysis'
 import { type Arena, loadArena } from './arena'
 import { applyFrame, type CameraMode, type Frame, LOOK_SMOOTHING, makeFrame, missilePose, OrbitInput, type RigContext, Rigs } from './cameras'
+import { builtObjects } from './built'
 import { type ClockEvent, PlaybackClock } from './clock'
 import { PARTS_COLOR, teamColor, TESTED_COLOR } from './colors'
 import { planShots, type Shot, shotAt } from './director'
@@ -209,7 +210,7 @@ export class ReplayScene {
     })
     const { background } = this.scene
     const [arena, models] = await Promise.allSettled([
-      loadArena(this.replay.head.map, this.scene, this.renderer, report('map'), signal),
+      loadArena(this.replay.head.map, builtObjects(this.replay), this.scene, this.renderer, report('map'), signal),
       loadModels(this.renderer, report('models'), signal),
     ])
     if (this.disposed || signal.aborted) {
@@ -243,6 +244,7 @@ export class ReplayScene {
     // The first picture with everything in it, and its shaders, before the loading screen goes
     this.updateCamera(0, 0, true)
     this.updateVehicles(this.clock.tick, 0)
+    this.arena.update(this.camera, 0, this.clock.tick)
     this.camera.updateMatrixWorld()
     this.effects.update(this.clock.tick, this.camera)
     await this.renderer.compileAsync(this.scene, this.camera)
@@ -574,7 +576,7 @@ export class ReplayScene {
     const own = ['pov', 'cockpit', 'tv'].includes(this.shownMode)
     if (this.settings.effects && !(this.analysis && !this.clean)) this.flash?.update(tick, this.camera.position, own ? (this.frame.riding?.owner ?? this.observedId) : -1)
     else if (this.flash) this.flash.mesh.visible = false
-    this.arena?.update(this.camera, dtMs / 1000)
+    this.arena?.update(this.camera, dtMs / 1000, tick)
     this.hideCursor()
     this.render()
     this.updatePlates(tick)

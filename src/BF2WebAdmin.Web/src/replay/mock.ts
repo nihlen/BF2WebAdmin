@@ -312,11 +312,13 @@ export function createMockReplay(roundCount = 5, seed = 7): Replay {
           a.weaponPos.push(0, -1.4, 4.2)
           a.weaponRot.push(relativeLook[0], relativeLook[1], 0)
           if (flight) {
-            a.relative.push(0)
+            // On the missile, in the helicopter's frame like everything of a seated player
+            a.relative.push(1)
             const k = t - flight.from
             const eye = flight.pos[k].clone().add(new Vector3(0, 0, -1).applyQuaternion(flight.rot[k]))
-            a.camPos.push(...toBf2(eye))
-            a.camRot.push(...quaternionToRot(flight.rot[k]))
+            const toHeli = q.clone().invert()
+            a.camPos.push(...toBf2(eye.sub(p).applyQuaternion(toHeli)))
+            a.camRot.push(...quaternionToRot(toHeli.multiply(flight.rot[k])))
           } else {
             a.relative.push(1)
             if (seat === 0) {

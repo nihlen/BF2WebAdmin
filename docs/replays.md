@@ -68,6 +68,20 @@ and the live viewer see none of the difference: they get the same rates and proj
 A minute is written when it is over. When WebAdmin stops it finishes the files; after a crash the store finishes a
 cut-off file at the next start, which then lacks at most the last minute (one that ended in its first minute is deleted: it holds nothing).
 
+### The map builder's objects
+
+What the [map builder](map-builder.md) has on the map is in the recording, however it was built (the web UI, `.o`, a loaded
+layout or a vote): its objects and the pads of its helipads. `MapBuilder` tells the recorder after every change, and the
+recording gets `build` events: one at its first tick with everything that stands there, then one per change with what was
+`added` and the ids that were `removed` (one that was moved is in both). Spawn points are not in it: nobody sees them. Nor
+is what a game module makes with console lines of its own (Chopper Mayhem's towers).
+
+The player (`src/replay/built.ts`) shows each object from the tick it was added until it is removed. Nearly all of them are
+of templates the level itself uses, so they are drawn with the map's own models, textured, in full sun and without the
+lightmaps the level's own have. A template the arena build does not have is drawn with the builder's model
+(`src/replay/built-models.ts`), and one without a model as a box of its size. After a round restart the objects are gone
+from the game for about a second; the recording leaves that out.
+
 ### What it costs
 
 Measured with four bots on the local test server on 2026-12-25: the game server's process used 2.3 % of a core without a
@@ -161,6 +175,9 @@ further out than that looks the same as one at the limit. The server applies a p
 tick and none in the next, so the estimate is an average over about a tenth of a second to each side.
 
 ### Its controls and the game's HUD
+
+A recording of one player alone (by hand, with no opponent) has only their side in the score bar and the panels. Without
+rounds there is no score.
 
 `H` goes from everything to only the game's own HUD, then to no HUD, and back; in the last two the player's plates, trails
 and marks are gone too. `Esc` brings everything back.

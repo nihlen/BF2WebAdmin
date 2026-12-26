@@ -20,6 +20,7 @@ import { type HudMode, HudModeNote, hudModes } from '@/replay/hud/hud-mode'
 import { Minimap } from '@/replay/hud/minimap'
 import { HelpPanel, MissilePanel, StatsPanel, ViewPanel } from '@/replay/hud/panels'
 import { RoundBanner, Scoreboard } from '@/replay/hud/scoreboard'
+import { crewTitles } from '@/replay/match'
 import { ReplayScene } from '@/replay/scene'
 import { getSettings, subscribeSettings, updateSettings, useSettings } from '@/replay/settings'
 import { TICK_RATE } from '@/replay/types'
@@ -51,8 +52,8 @@ function Player({ id, onReload }: { id: string; onReload: () => void }) {
       if (abort.signal.aborted || !container.current) return
       created = new ReplayScene(container.current, replay, getSettings())
       created.onLost = () => setError(new Error('The graphics card stopped drawing. Reload the page to go on, with Low quality if it happens again.'))
-      const { crews } = created.match
-      setLoading((l) => ({ ...l, title: `${crews[0].name} vs ${crews[1].name}, ${mapTitle(replay.head.map)}` }))
+      const names = crewTitles(created.match).join(' vs ')
+      setLoading((l) => ({ ...l, title: [names, mapTitle(replay.head.map)].filter(Boolean).join(', ') }))
       restoreFromUrl(created)
       setScene(created)
       await created.load((p) => setLoading((l) => ({ ...l, ...p })), abort.signal)
@@ -220,7 +221,7 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   }))
   const { replay, match } = scene
 
-  const fileName = `${replay.head.map}-${match.crews.map((c) => c.name).join('-')}`.replace(/[^\w-]+/g, '_')
+  const fileName = [replay.head.map, ...crewTitles(match)].join('-').replace(/[^\w-]+/g, '_')
 
   // The address follows what is shown when the picture stands still or the camera changes, not while it plays
   useEffect(() => {

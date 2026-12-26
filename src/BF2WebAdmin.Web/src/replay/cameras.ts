@@ -599,7 +599,7 @@ export class Rigs {
       const [camera, missile] = [makePose(), makePose()]
       const aim = world.aim(player, track.ticks[i], camera, makePose())
       world.pose(track, i, track.ticks[i], missile)
-      const rides = !!aim?.camera && !aim.relative && camera.position.distanceTo(missile.position) < 8
+      const rides = !!aim?.camera && camera.position.distanceTo(missile.position) < 8
       settled = { rides, view: world.playerAt(player, track.ticks[i])?.view ?? 1 }
       this.launches.set(track, settled)
     }
@@ -622,7 +622,8 @@ export class Rigs {
     const template = at.vehicle?.template ?? ''
     const gunner = p.seat === 1 && isHelicopter(template)
     const localX = Math.abs(v.copy(camera.position).sub(a.position).applyQuaternion(b.quaternion.copy(a.quaternion).invert()).x)
-    const inLauncher = gunner && aim.relative && localX > 0.9
+    // Beside the seat; one that rides on the missile is soon far from the helicopter
+    const inLauncher = gunner && localX > 0.9 && camera.position.distanceTo(a.position) < 6
 
     // Their TV missile's camera: the camera object rides on it. Bot gunners stay in the launcher's camera on the server
     // while the missile flies, although a client switches to it: then the missile's camera is worked out from its flight

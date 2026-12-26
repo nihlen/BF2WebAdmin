@@ -164,7 +164,10 @@ export class ReplayWorld {
       const relative = track.relative[i] === 1
       // The two frames are not mixed: across a switch (onto the TV missile and back) the sample's own holds until the next
       const next = i + 1 < track.ticks.length && track.ticks[i + 1] - track.ticks[i] <= MAX_GAP && track.relative[i + 1] === track.relative[i] && this.sameRoot(id, track.ticks[i], track.ticks[i + 1]) ? tick : track.ticks[i]
-      if (flags & 1) this.aimPose(track.ticks, track.camPos, track.camRot, i, next, camera, relative ? 2 : 6)
+      // From the seat to the launcher is a cut. A camera out on the TV missile flies, in the helicopter's frame faster than the missile
+      const { camPos } = track
+      const riding = Math.hypot(camPos[i * 3], camPos[i * 3 + 1], camPos[i * 3 + 2]) > 6
+      if (flags & 1) this.aimPose(track.ticks, camPos, track.camRot, i, next, camera, !relative ? 6 : riding ? 10 : 2)
       if (flags & 2) this.aimPose(track.ticks, track.weaponPos, track.weaponRot, i, next, weapon, 2)
       if (relative) {
         const root = _root

@@ -4,6 +4,7 @@ using BF2WebAdmin.Data.Entities;
 using BF2WebAdmin.Server.AdminChannel;
 using BF2WebAdmin.Server.Entities;
 using BF2WebAdmin.Server.Hubs;
+using BF2WebAdmin.Server.Replays;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 
@@ -782,8 +783,15 @@ public sealed class MapBuilder
 
     internal static Rotation ToRotation(double[] v) => new(v[0], v[1], v[2]);
 
+    private static Vec3 ToVec3(Position p) => new((float)p.X, (float)p.Height, (float)p.Y);
+
+    private static Vec3 ToVec3(Rotation r) => new((float)r.Yaw, (float)r.Pitch, (float)r.Roll);
+
     private async Task PublishAsync()
     {
+        _server.Recorder.OnBuilt(_map, Items.SelectMany(i => i.Parts.Where(p => p.Role == PartRole.Static)
+            .Select(p => new ReplayObject(i.Id, p.Template, ToVec3(i.Position), ToVec3(i.Rotation)))).ToList());
+
         if (_hub == null)
             return;
 

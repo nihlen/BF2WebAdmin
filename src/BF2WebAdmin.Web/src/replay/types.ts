@@ -79,6 +79,9 @@ export type ReplayEvent =
   | { t: number; k: 'impact'; id: number; template: string; owner: number; hit: boolean; root: number; p: number[] }
   | { t: number; k: 'destroyed'; root: number; template: string; attacker: number; p: number[] }
   | { t: number; k: 'score'; player: number; score: number; kills: number; deaths: number }
+  /** The map builder's objects: all of them when the recording begins, then what changes. One that is moved is in both, with
+   *  its id; p is [x, height, z], r [yaw, pitch, roll] */
+  | { t: number; k: 'build'; removed: number[]; added: { id: number; template: string; p: number[]; r: number[] }[] }
   /** A bookmark set with .demo mark or in the web UI while recording */
   | { t: number; k: 'mark'; label: string }
 

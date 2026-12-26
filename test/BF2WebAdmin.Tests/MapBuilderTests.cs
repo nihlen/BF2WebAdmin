@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using BF2WebAdmin.Data.Entities;
@@ -11,8 +12,10 @@ using BF2WebAdmin.Server;
 using BF2WebAdmin.Server.AdminChannel;
 using BF2WebAdmin.Server.Builder;
 using BF2WebAdmin.Server.Entities;
+using BF2WebAdmin.Server.Replays;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace BF2WebAdmin.Tests;
@@ -94,7 +97,7 @@ public class MapBuilderTests
             new AdminPlayerScore(0, 0, 0, 0, 0, 0),
             new AdminPlayerState(2, 0, life, 0, 20, 0, 0, 0, new Vec3(0, 150, 0), new Vec3(0, 0, 0), new Vec3(0, 0, 0), 1, 1, 0));
 
-    private static async Task<Link> ConnectAsync(byte capabilities, AdminPlayerInfo[]? players = null, AdminControlPointState[]? controlPoints = null)
+    private static async Task<Link> ConnectAsync(byte capabilities, AdminPlayerInfo[]? players = null, AdminControlPointState[]? controlPoints = null, ReplayStore? replays = null)
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -106,7 +109,10 @@ public class MapBuilderTests
         KeepAlive.Add(client);
         KeepAlive.Add(accepted);
 
-        var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var collection = new ServiceCollection().AddLogging();
+        if (replays != null)
+            collection.AddSingleton(replays);
+        var services = collection.BuildServiceProvider();
         var server = new GameServer(new ServerInfo { ServerId = ServerId }, IPAddress.Loopback, services, CancellationToken.None);
         var session = new AdminSession(ServerId, (IPEndPoint)client.Client.LocalEndPoint!, accepted.GetStream(), new AdminFrameDecoder(), server.Applier,
             NullLogger.Instance, CancellationToken.None);
@@ -321,6 +327,37 @@ public class MapBuilderTests
         var item = Assert.Single((await moving).State.Items);
         Assert.Equal(added.Added[0], item.Id);
         Assert.Equal([1.0, 2, 3], item.Position);
+    }
+
+    [Fact]
+    public async Task AReplayHasWhatIsBuilt()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "bf2r-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new ReplayStore(Options.Create(new ReplaySettings { Directory = directory }), NullLogger<ReplayStore>.Instance, TimeProvider.System);
+            var link = await ConnectAsync(Capabilities | Welcome.CapResync, replays: store);
+            await AddObjectAsync(link, "house_01", 900);
+            var recorder = link.Server.Recorder;
+            recorder.Start("manual");
+            foreach (var tick in new uint[] { 101, 102 })
+                recorder.OnFrame(new PlayerStream(tick, tick / 30.0, []));
+            await link.Server.Builder.ClearAsync("test");
+            recorder.OnFrame(new PlayerStream(103, 103 / 30.0, []));
+            recorder.Stop();
+            await recorder.LastWrite;
+
+            using var file = File.OpenRead(Directory.GetFiles(directory, "*.bf2r", SearchOption.AllDirectories).Single());
+            var builds = ReplayFile.ReadChunks(file).Where(c => c.Type == ReplayFile.Events).SelectMany(c => ReplayFile.ReadJson<JsonArray>(c.Payload))
+                .Where(e => (string)e!["k"]! == "build").Select(e => e!.ToJsonString()).ToList();
+            Assert.Equal(2, builds.Count);
+            Assert.Contains("\"added\":[{\"id\":1,\"template\":\"house_01\",\"p\":[100,150,200],\"r\":[0,0,0]}]", builds[0]);
+            Assert.Contains("\"removed\":[1]", builds[1]);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Fact]

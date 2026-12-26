@@ -18,7 +18,7 @@ import { GameHud } from '@/replay/hud/game-hud'
 import { gameHudBars, gameHudGap } from '@/replay/hud/game-hud/assets'
 import { type HudMode, HudModeNote, hudModes } from '@/replay/hud/hud-mode'
 import { Minimap } from '@/replay/hud/minimap'
-import { AnalysisLegend, HelpPanel, MissilePanel, StatsPanel, ViewPanel } from '@/replay/hud/panels'
+import { HelpPanel, MissilePanel, StatsPanel, ViewPanel } from '@/replay/hud/panels'
 import { RoundBanner, Scoreboard } from '@/replay/hud/scoreboard'
 import { ReplayScene } from '@/replay/scene'
 import { getSettings, subscribeSettings, updateSettings, useSettings } from '@/replay/settings'
@@ -201,6 +201,7 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
     setHud(mode)
     setHudChanges((n) => n + 1)
   }, [])
+  const [menu, setMenu] = useState(false)
   const [idle, setIdle] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [clipping, setClipping] = useState(false)
@@ -319,6 +320,8 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
 
     const down = (e: KeyboardEvent) => {
       if (typing(e) || e.ctrlKey || e.metaKey) return
+      // An open menu has the keys
+      if (e.target instanceof Element && e.target.closest('[role=menu]')) return
       const flying = SPECTATOR_KEYS.has(e.code) && !e.code.startsWith('Arrow')
       if (flying) {
         if (isSpectatorMoveKey(e.code) && scene.cameraMode !== 'free') scene.setCamera('free')
@@ -398,7 +401,7 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   }, [scene, settings.tvFilter])
 
   const close = () => setPanel(null)
-  const away = settings.autoHide && idle && playing && !panel
+  const away = settings.autoHide && idle && playing && !panel && !menu
   // Name plates and buttons do not take the canvas' drags: only the parts that need the pointer have it
   return (
     <div className={cn('pointer-events-none absolute inset-0 flex flex-col', away && 'cursor-none')} data-observed={player}>
@@ -430,7 +433,6 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
           <div className="relative flex items-end justify-between gap-3 px-3 pb-2" style={gameHud ? { marginBottom: gameHudBars } : undefined}>
             <div className="flex flex-col gap-2">
               {settings.chat && <div className="replay-tall max-sm:mb-14"><Chat /></div>}
-              <div className="replay-tall max-sm:hidden"><AnalysisLegend /></div>
               {settings.crewPanels && <div className="replay-tall max-sm:hidden"><CrewPanel index={0} /></div>}
             </div>
             {/* Between the game's bars, where nothing of its HUD is */}
@@ -451,6 +453,7 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
               clipping={clipping}
               onFullscreen={toggleFullscreen}
               fullscreen={fullscreen}
+              onMenu={setMenu}
             />
           </div>
 

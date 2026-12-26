@@ -25,7 +25,7 @@ export type HudCrew = {
   altitude: number
 }
 
-export type HudObserved = { id: number; name: string; crew: CrewIndex | null; speed: number; altitude: number; heading: number; view: string; ping: number; lag: number; seated: boolean } | null
+export type HudObserved = { id: number; name: string; crew: CrewIndex | null; speed: number; altitude: number; view: string; ping: number; lag: number; seated: boolean } | null
 
 export type HudState = {
   ready: boolean

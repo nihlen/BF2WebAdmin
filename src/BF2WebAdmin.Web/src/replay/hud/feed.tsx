@@ -68,15 +68,12 @@ export function Observed({ compact }: { compact?: boolean }) {
         <>
           <Reading value={o.speed} unit="km/h" />
           <Reading value={o.altitude} unit="m high" />
-          <Reading value={o.heading} unit={`° ${compass(o.heading)}`} />
         </>
       )}
       {!compact && range && showRange && <Reading value={range.distance} unit={range.seconds === null ? 'm, out of reach' : `m, TV ${range.seconds.toFixed(1)} s`} wide />}
     </div>
   )
 }
-
-const compass = (heading: number) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(heading / 45) % 8]
 
 function Reading({ value, unit, wide }: { value: number; unit: string; wide?: boolean }) {
   return (

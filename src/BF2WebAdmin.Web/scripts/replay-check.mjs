@@ -104,7 +104,8 @@ const parts = {
     // A picture and a clip of a two-second loop
     await page.keyboard.press('KeyG')
     const picture = page.waitForEvent('download')
-    await page.getByRole('button', { name: 'Save a picture' }).click()
+    await page.getByRole('button', { name: 'More', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Save a picture' }).click()
     await (await picture).saveAs(path.join(args.out, 'picture.png'))
     await scene(page, (r) => { const k = r.match.kills[0].t; r.clock.loop = { from: k - 45, to: k + 15 }; r.clock.seek(k - 45); r.clock.play() })
     await page.waitForTimeout(200)

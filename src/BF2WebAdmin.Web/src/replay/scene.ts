@@ -1055,7 +1055,6 @@ export class ReplayScene {
         crew: crewIndexOf(replay, match.crews, id, tick),
         speed: Math.round(world.speedOf(at.vehicle ?? at.player.track, at.i) * 3.6),
         altitude: Math.round(_pose.position.y - this.seaLevel),
-        heading: Math.round(((Math.atan2(_v.x, -_v.z) * 180) / Math.PI + 360) % 360),
         view: this.mode === 'free' ? `Free, ${Math.round(this.spectator.speed)} m/s` : this.frame.label,
         ping: at.player.ping,
         lag: at.player.lag,

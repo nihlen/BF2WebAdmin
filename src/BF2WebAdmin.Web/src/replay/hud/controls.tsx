@@ -3,12 +3,14 @@ import {
   BarChart3,
   Bomb,
   Camera,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   Clapperboard,
   Crosshair,
+  Ellipsis,
   Eye,
   Film,
   Keyboard,
@@ -30,6 +32,7 @@ import {
   Tv,
 } from 'lucide-react'
 import { useEffect, useRef } from 'react'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import type { CameraMode } from '../cameras'
 import { SPEEDS } from '../clock'
@@ -54,6 +57,15 @@ export const cameras: { mode: CameraMode; label: string; key: string; icon: Reac
   { mode: 'free', label: 'Free', key: 'F', icon: Move3d, title: 'Fly yourself: WASD and Q/E, drag to look, Shift faster, Alt slower' },
 ]
 
+/** The cameras with a button of their own; the others are in the menu beside them */
+const MAIN_CAMERAS: CameraMode[] = ['follow', 'pov', 'free']
+const CAMERA_MENU: { title: string; modes: CameraMode[] }[] = [
+  { title: 'The whole match', modes: ['auto', 'versus', 'top'] },
+  { title: 'The picked player', modes: ['cockpit', 'chase', 'orbit', 'flyby'] },
+  { title: 'TV missile', modes: ['missile', 'tv'] },
+]
+const cameraOf = (mode: CameraMode) => cameras.find((c) => c.mode === mode)
+
 export function Controls({
   panel,
   setPanel,
@@ -63,6 +75,7 @@ export function Controls({
   clipping,
   onFullscreen,
   fullscreen,
+  onMenu,
 }: {
   panel: Panel
   setPanel: (panel: Panel) => void
@@ -72,91 +85,133 @@ export function Controls({
   clipping: boolean
   onFullscreen: () => void
   fullscreen: boolean
+  /** A menu opened or closed */
+  onMenu: (open: boolean) => void
 }) {
   const scene = useScene()
   const { clock } = scene
-  const s = useHudState((x) => ({ playing: x.playing, speed: x.speed, effective: x.effectiveSpeed, camera: x.camera, shot: x.shot, loop: !!x.loop, loopStart: x.loopStart !== null, replaying: x.replaying }))
+  const s = useHudState((x) => ({ playing: x.playing, speed: x.speed, camera: x.camera, loop: !!x.loop, loopStart: x.loopStart !== null }))
   const toggle = (name: Panel) => setPanel(panel === name ? null : name)
+  const setCamera = (mode: CameraMode) => scene.setCamera(mode, scene.playerId < 0 ? scene.observedId : scene.playerId)
+  const other = MAIN_CAMERAS.includes(s.camera) ? undefined : cameraOf(s.camera)
+  const loopLabel = s.loop ? 'Clear the A-B loop' : s.loopStart ? 'Set the loop end here' : 'Set the loop start here'
 
   return (
     <div className="pointer-events-auto bg-[linear-gradient(to_top,rgb(8_10_14/.96)_70%,rgb(8_10_14/.72))] px-4 pt-2 pb-2.5 max-sm:px-2.5">
       <Timeline />
-      <div className="mt-1.5 flex items-center gap-0.5 max-lg:flex-wrap">
-        <Btn label="Previous round ([)" onClick={() => scene.seekRound(-1)}><SkipBack /></Btn>
-        <Btn label="Previous kill (P)" onClick={() => scene.seekKill(-1)} className="replay-tall max-sm:hidden"><ChevronsLeft /></Btn>
-        <Btn label="One tick back (,)" onClick={() => clock.step(-1)} className="replay-tall max-sm:hidden"><ChevronLeft /></Btn>
-        <button type="button" className="replay-btn mx-0.5 !h-9 !w-11 bg-white/12" aria-label={s.playing ? 'Pause (space)' : 'Play (space)'} title={s.playing ? 'Pause (space)' : 'Play (space)'} onClick={() => clock.toggle()}>
-          {s.playing ? <Pause fill="currentColor" strokeWidth={0} /> : <Play fill="currentColor" strokeWidth={0} />}
-        </button>
-        <Btn label="One tick forward (.)" onClick={() => clock.step(1)} className="replay-tall max-sm:hidden"><ChevronRight /></Btn>
-        <Btn label="Next kill (N)" onClick={() => scene.seekKill(1)}><ChevronsRight /></Btn>
-        <Btn label="Next round (])" onClick={() => scene.seekRound(1)}><SkipForward /></Btn>
-        <TimeReadout />
-        <select
-          className="replay-btn !min-w-[58px] appearance-none bg-white/8 text-center [&>option]:bg-[#141821]"
-          aria-label="Speed"
-          title="Speed (up and down arrows, 0 for normal)"
-          value={s.speed}
-          onChange={(e) => {
-            clock.setSpeed(Number(e.target.value))
-            e.target.blur()
-          }}
-        >
-          {[...new Set([...SPEEDS, s.speed])].sort((a, b) => a - b).map((speed) => (
-            <option key={speed} value={speed}>
-              {speed}x
-            </option>
-          ))}
-        </select>
-        <Btn label="Replay the last kill in slow motion (R)" onClick={() => scene.instantReplay()} pressed={s.replaying}><RotateCcw /></Btn>
-        <Btn label={s.loop ? 'Clear the A-B loop (L)' : s.loopStart ? 'Set the loop end here (L)' : 'Set the loop start here (L)'} onClick={() => scene.toggleLoop()} pressed={s.loop || s.loopStart}>
-          <Repeat />
-          {(s.loop || s.loopStart) && <span>{s.loop ? 'A-B' : 'A'}</span>}
-        </Btn>
-
-        <div role="radiogroup" aria-label="Camera" className="mx-auto flex min-w-0 items-center gap-0.5 max-[1359px]:hidden">
-          {cameras.map(({ mode, label, key, icon: Icon, title }) => (
-            <button
-              key={mode}
-              type="button"
-              role="radio"
-              aria-checked={s.camera === mode}
-              className={cn('replay-btn', s.camera === 'auto' && s.shot === mode && 'text-[var(--gold)]')}
-              title={`${label} (${key}): ${title}`}
-              aria-label={label}
-              onClick={() => scene.setCamera(mode, scene.playerId < 0 ? scene.observedId : scene.playerId)}
-            >
-              <Icon />
-              <span className={cn(s.camera !== mode && 'min-[1760px]:inline hidden')}>{label}</span>
-            </button>
-          ))}
+      <div className="mt-1.5 grid grid-cols-[1fr_auto_1fr] items-center gap-x-3 gap-y-1 max-lg:flex max-lg:flex-wrap max-lg:justify-between">
+        <div className="flex items-center gap-0.5">
+          <Btn label="Previous round ([)" onClick={() => scene.seekRound(-1)}><SkipBack /></Btn>
+          <button type="button" className="replay-btn mx-0.5 !h-9 !w-11 bg-white/12" aria-label={s.playing ? 'Pause (space)' : 'Play (space)'} title={s.playing ? 'Pause (space)' : 'Play (space)'} onClick={() => clock.toggle()}>
+            {s.playing ? <Pause fill="currentColor" strokeWidth={0} /> : <Play fill="currentColor" strokeWidth={0} />}
+          </button>
+          <Btn label="Next round (])" onClick={() => scene.seekRound(1)}><SkipForward /></Btn>
+          <TimeReadout />
+          <select
+            className="replay-btn !min-w-[58px] appearance-none bg-white/8 text-center [&>option]:bg-[#141821]"
+            aria-label="Speed"
+            title="Speed (up and down arrows, 0 for normal)"
+            value={s.speed}
+            onChange={(e) => {
+              clock.setSpeed(Number(e.target.value))
+              e.target.blur()
+            }}
+          >
+            {[...new Set([...SPEEDS, s.speed])].sort((a, b) => a - b).map((speed) => (
+              <option key={speed} value={speed}>
+                {speed}x
+              </option>
+            ))}
+          </select>
+          {/* What only a standing picture or a loop needs comes with it */}
+          {!s.playing && (
+            <>
+              <Btn label="One tick back (,)" onClick={() => clock.step(-1)} className="replay-tall max-sm:hidden"><ChevronLeft /></Btn>
+              <Btn label="One tick forward (.)" onClick={() => clock.step(1)} className="replay-tall max-sm:hidden"><ChevronRight /></Btn>
+            </>
+          )}
+          {(s.loop || s.loopStart) && <Btn label={`${loopLabel} (L)`} onClick={() => scene.toggleLoop()} pressed><Repeat />{s.loop ? 'A-B' : 'A'}</Btn>}
+          {(s.loop || clipping) && <Btn label={clipping ? 'Stop recording the video' : 'Save the A-B loop as a video'} onClick={onClip} pressed={clipping} className="replay-tall max-sm:hidden"><Film />{clipping && 'Recording'}</Btn>}
         </div>
-        <select
-          className="replay-btn mx-auto appearance-none bg-white/8 text-center min-[1360px]:hidden [&>option]:bg-[#141821]"
-          aria-label="Camera"
-          value={s.camera}
-          onChange={(e) => {
-            scene.setCamera(e.target.value as CameraMode, scene.playerId < 0 ? scene.observedId : scene.playerId)
-            e.target.blur()
-          }}
-        >
-          {cameras.map((c) => (
-            <option key={c.mode} value={c.mode}>
-              {c.label}
-            </option>
-          ))}
-        </select>
 
-        <Btn label="TV missiles, hit and miss (M)" onClick={() => toggle('missiles')} pressed={panel === 'missiles'}><Crosshair /><span className="max-lg:hidden">Missiles</span></Btn>
-        <Btn label="Statistics (J)" onClick={() => toggle('stats')} pressed={panel === 'stats'}><BarChart3 /><span className="max-lg:hidden">Stats</span></Btn>
-        <Btn label="What the view shows" onClick={() => toggle('view')} pressed={panel === 'view'}><Settings2 /></Btn>
-        <Btn label="Copy a link to this moment" onClick={onShare}><Link2 /></Btn>
-        <Btn label="Save a picture" onClick={onScreenshot} className="replay-tall max-sm:hidden"><Camera /></Btn>
-        <Btn label={s.loop ? 'Save the A-B loop as a video' : 'Set an A-B loop (L) to save it as a video'} onClick={onClip} disabled={!s.loop && !clipping} pressed={clipping} className="replay-tall max-sm:hidden"><Film />{clipping && 'Recording'}</Btn>
-        <Btn label="Keys (?)" onClick={() => toggle('help')} pressed={panel === 'help'} className="replay-tall max-sm:hidden"><Keyboard /></Btn>
-        <Btn label={fullscreen ? 'Leave full screen (Enter)' : 'Full screen (Enter)'} onClick={onFullscreen}>{fullscreen ? <Minimize /> : <Maximize />}</Btn>
+        <div className="flex items-center gap-0.5">
+          <div role="radiogroup" aria-label="Camera" className="flex items-center gap-0.5">
+            {MAIN_CAMERAS.map((mode) => {
+              const { label, key, icon: Icon, title } = cameraOf(mode)!
+              return (
+                <button key={mode} type="button" role="radio" aria-checked={s.camera === mode} className="replay-btn" title={`${label} (${key}): ${title}`} aria-label={label} onClick={() => setCamera(mode)}>
+                  <Icon />
+                  <span className={s.camera === mode ? 'max-sm:hidden' : 'max-lg:hidden'}>{label}</span>
+                </button>
+              )
+            })}
+          </div>
+          <DropdownMenu onOpenChange={onMenu}>
+            <DropdownMenuTrigger className="replay-btn" aria-label="More cameras" title={other ? `${other.label} (${other.key}): ${other.title}` : 'More cameras'} data-on={other ? '' : undefined}>
+              {other ? <other.icon /> : null}
+              <span className={cn(other && 'max-sm:hidden')}>{other?.label ?? (s.camera === 'impact' ? 'Hit' : 'More')}</span>
+              <ChevronDown className="!size-3.5 opacity-70" />
+            </DropdownMenuTrigger>
+            <Menu className="w-52" align="center">
+              <DropdownMenuRadioGroup value={s.camera} onValueChange={(mode) => setCamera(mode as CameraMode)}>
+                {CAMERA_MENU.map(({ title, modes }) => (
+                  <DropdownMenuGroup key={title}>
+                    <DropdownMenuLabel>{title}</DropdownMenuLabel>
+                    {modes.map((mode) => {
+                      const c = cameraOf(mode)!
+                      return (
+                        <DropdownMenuRadioItem key={mode} value={mode} closeOnClick title={c.title} className="pr-2 data-checked:bg-white/14 [&>[data-slot=dropdown-menu-radio-item-indicator]]:hidden">
+                          <c.icon />
+                          {c.label}
+                          <DropdownMenuShortcut>{c.key}</DropdownMenuShortcut>
+                        </DropdownMenuRadioItem>
+                      )
+                    })}
+                  </DropdownMenuGroup>
+                ))}
+              </DropdownMenuRadioGroup>
+            </Menu>
+          </DropdownMenu>
+        </div>
+
+        <div className="flex items-center justify-end gap-0.5">
+          <Btn label="TV missiles, hit and miss (M)" onClick={() => toggle('missiles')} pressed={panel === 'missiles'}><Crosshair /><span className="max-xl:hidden">Missiles</span></Btn>
+          <Btn label="Statistics (J)" onClick={() => toggle('stats')} pressed={panel === 'stats'}><BarChart3 /><span className="max-xl:hidden">Stats</span></Btn>
+          <Btn label="What the view shows" onClick={() => toggle('view')} pressed={panel === 'view'}><Settings2 /></Btn>
+          <DropdownMenu onOpenChange={onMenu}>
+            <DropdownMenuTrigger className="replay-btn" aria-label="More" title="More: kills, loop, link, picture, keys"><Ellipsis /></DropdownMenuTrigger>
+            <Menu className="w-64" align="end">
+              <Item icon={<ChevronsLeft />} hint="P" onClick={() => scene.seekKill(-1)}>Previous kill</Item>
+              <Item icon={<ChevronsRight />} hint="N" onClick={() => scene.seekKill(1)}>Next kill</Item>
+              <Item icon={<RotateCcw />} hint="R" onClick={() => scene.instantReplay()}>Replay the last kill slowly</Item>
+              <Item icon={<Repeat />} hint="L" onClick={() => scene.toggleLoop()}>{loopLabel}</Item>
+              <DropdownMenuSeparator />
+              <Item icon={<Link2 />} onClick={onShare}>Copy a link to this moment</Item>
+              <Item icon={<Camera />} onClick={onScreenshot}>Save a picture</Item>
+              <Item icon={<Film />} onClick={onClip} disabled={!s.loop && !clipping}>{clipping ? 'Stop recording' : 'Save the A-B loop as a video'}</Item>
+              <DropdownMenuSeparator />
+              <Item icon={<Keyboard />} hint="?" onClick={() => toggle('help')}>Keys</Item>
+            </Menu>
+          </DropdownMenu>
+          <Btn label={fullscreen ? 'Leave full screen (Enter)' : 'Full screen (Enter)'} onClick={onFullscreen}>{fullscreen ? <Minimize /> : <Maximize />}</Btn>
+        </div>
       </div>
     </div>
+  )
+}
+
+/** A menu over the picture. After a click the keys are the player's again; the keyboard's focus goes back to the button */
+function Menu({ className, ...props }: React.ComponentProps<typeof DropdownMenuContent>) {
+  return <DropdownMenuContent side="top" sideOffset={8} finalFocus={(by) => by === 'keyboard'} className={cn('dark bg-[rgb(14_17_22/.97)] text-[#dfe5ee]', className)} {...props} />
+}
+
+function Item({ icon, hint, children, ...props }: { icon: React.ReactNode; hint?: string } & React.ComponentProps<typeof DropdownMenuItem>) {
+  return (
+    <DropdownMenuItem {...props}>
+      {icon}
+      {children}
+      {hint && <DropdownMenuShortcut>{hint}</DropdownMenuShortcut>}
+    </DropdownMenuItem>
   )
 }
 

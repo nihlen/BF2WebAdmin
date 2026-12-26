@@ -1,6 +1,7 @@
 import { X } from 'lucide-react'
 import { useMemo } from 'react'
 import { cn } from '@/lib/utils'
+import type { CameraMode } from '../cameras'
 import { CURRENT_COLOR, HIT_COLOR, PARTS_COLOR, SWEEP_COLOR, TESTED_COLOR } from '../colors'
 import { formatTicks, launchText, mapTitle, metres, teamVar, weaponName } from '../format-text'
 import { type Launch, launchKeyTick, playerName, shortName } from '../match'
@@ -43,9 +44,11 @@ export function MissilePanel({ onClose }: { onClose: () => void }) {
 
   return (
     <PanelFrame title="TV missiles" onClose={() => (selected !== null && window.innerWidth < 640 ? scene.selectLaunch(null) : onClose())} className="w-[300px] max-sm:w-full">
-      <p className={cn('px-3 pb-2 text-[12.5px] text-[var(--dim)]', selected !== null && 'max-sm:hidden')}>
-        {tv.length === 0 ? 'No TV missile was fired in this recording.' : `${hits} of ${tv.length} hit. Pick one to see where the server tested it.`}
-      </p>
+      {selected === null && (
+        <p className="px-3 pb-2 text-[12.5px] text-[var(--dim)]">
+          {tv.length === 0 ? 'No TV missile was fired in this recording.' : `${hits} of ${tv.length} hit. Pick one to see where the server tested it.`}
+        </p>
+      )}
       {selected !== null && match.launches[selected] && <LaunchCard launch={match.launches[selected]} />}
       {/* On a phone the picked missile takes the list's place: closing it brings the list back */}
       <div className={cn('replay-scroll min-h-0 flex-1 overflow-y-auto pb-1.5', selected !== null && 'max-sm:hidden')}>
@@ -83,13 +86,14 @@ export function MissilePanel({ onClose }: { onClose: () => void }) {
 /** The selected missile: the numbers of its hit or miss, and the ways to look at it */
 function LaunchCard({ launch }: { launch: Launch }) {
   const scene = useScene()
-  const { playing, tick } = useHudState((s) => ({ playing: s.playing, tick: s.tick }))
+  const { playing, tick, camera } = useHudState((s) => ({ playing: s.playing, tick: s.tick, camera: s.camera }))
   const key = launchKeyTick(launch)
   const collision = launch.trace?.collisions[0]
   const { closest } = launch
   const flight = (Math.max(launch.impact, launch.end) - launch.start) / TICK_RATE
-  const act = (label: string, onClick: () => void, pressed = false) => (
-    <button type="button" className="replay-btn !h-7 flex-1 bg-white/10 !text-[12px]" aria-pressed={pressed} onClick={onClick}>
+  const button = 'replay-btn !h-7 flex-1 bg-white/10 !text-[12px]'
+  const view = (mode: CameraMode, label: string, title: string) => (
+    <button type="button" role="radio" aria-checked={camera === mode} className={button} title={title} onClick={() => scene.setCamera(mode, launch.owner)}>
       {label}
     </button>
   )
@@ -127,31 +131,31 @@ function LaunchCard({ launch }: { launch: Launch }) {
           {tick - launch.start} of {key - launch.start}
         </dd>
       </dl>
-      <div className="mt-2 flex gap-1">
-        {act('Play', () => scene.openLaunch(launch.index, 'missile'))}
-        {act('TV', () => scene.openLaunch(launch.index, 'tv'))}
-        {act('Inspect', () => scene.inspectLaunch(), !playing && tick === key)}
+      <div className="mt-2 flex gap-1" role="radiogroup" aria-label="View of the missile">
+        {view('missile', 'Behind', 'From behind the missile')}
+        {view('tv', 'TV', "The missile's own camera")}
+        {view('impact', 'Side', 'Across its path, where it hit or passed')}
       </div>
       <div className="mt-1 flex gap-1">
-        {act('−1 tick', () => scene.clock.step(-1))}
-        {act('+1 tick', () => scene.clock.step(1))}
-        {act('Slow', () => {
-          scene.setCamera('impact')
-          scene.clock.setSpeed(0.1)
-          scene.clock.seek(key - TICK_RATE * 0.6)
-          scene.clock.play()
-        })}
+        <button type="button" className={button} title="The whole flight again, in this view" onClick={() => scene.openLaunch(launch.index, camera === 'tv' || camera === 'impact' ? camera : 'missile')}>
+          Play again
+        </button>
+        <button type="button" className={button} disabled={!playing && tick === key} title="Stand still where it hit or passed (Z)" onClick={() => scene.inspectLaunch()}>
+          {launch.outcome === 'hit' || launch.outcome === 'kill' ? 'Go to the hit' : 'Go to its closest'}
+        </button>
       </div>
+      <details className="mt-2 text-[12px]">
+        <summary className="cursor-pointer text-white/60 hover:text-white">What the colours mean</summary>
+        <AnalysisLegend />
+      </details>
     </div>
   )
 }
 
 const Dot = ({ color }: { color: string }) => <span className="size-2 shrink-0 rounded-[2px]" style={{ background: color }} />
 
-/** What the analysis' colours mean, while a missile is selected */
-export function AnalysisLegend() {
-  const selected = useHudState((s) => s.launch !== null)
-  if (!selected) return null
+/** What the analysis' colours mean */
+function AnalysisLegend() {
   const rows: [string, string][] = [
     [CURRENT_COLOR, 'Where the helicopter was'],
     [TESTED_COLOR, 'Where the server tested its hull'],
@@ -160,7 +164,7 @@ export function AnalysisLegend() {
     [HIT_COLOR, 'What it hit'],
   ]
   return (
-    <ul className="space-y-0.5 rounded-md bg-[var(--plate)] px-2.5 py-1.5 text-[12px]" aria-label="Colours of the analysis">
+    <ul className="mt-1 space-y-0.5" aria-label="Colours of the analysis">
       {rows.map(([color, text]) => (
         <li key={text} className="flex items-center gap-2 text-white/80">
           <Dot color={color} />

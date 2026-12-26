@@ -35,7 +35,7 @@ export type Settings = {
 
 const defaults: Settings = {
   quality: 'high',
-  fov: 50,
+  fov: 63,
   sensitivity: 1,
   plates: true,
   xray: true,

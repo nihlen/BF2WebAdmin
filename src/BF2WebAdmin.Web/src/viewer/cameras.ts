@@ -1,5 +1,5 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
-import { forwardOf, localToWorld, upOf } from './coords'
+import { forwardOf, localToWorld, upOf } from './coords.ts'
 
 // BF2's cameras, rebuilt from what the server sends. The server's camera object (AimStream) is the seat's camera, with
 // the player's free look, in every view mode, or the TV missile's camera while one flies. The external views are
@@ -82,8 +82,8 @@ export const MISSILE_CAMERA: CameraTemplate = {
   followStiffness: 6,
 }
 
-/** BF2 helicopters' rough physics bounding radius, for the fly-by view and a missing chase distance */
-const HELI_RADIUS = 8
+/** BF2 helicopters' rough bounding radius, for the fly-by view, the camera of the dead and a missing chase distance */
+export const HELI_RADIUS = 8
 
 export function seatCamera(template: string, seat: number): CameraTemplate {
   const seats = SEAT_CAMERAS[template.toLowerCase()]
@@ -145,7 +145,8 @@ export function chaseCamera(
   template: CameraTemplate,
   front: boolean,
   dt: number,
-  minHeight: number,
+  /** The water's level, or the higher of the terrain and the water at a place */
+  minHeight: number | ((x: number, z: number) => number),
   out: CameraPose,
 ) {
   const [ox, oy, oz] = template.chaseOffset
@@ -171,10 +172,74 @@ export function chaseCamera(
   }
 
   out.position.copy(_target).addScaledVector(state.dir, state.distance)
-  // The engine keeps the eye a metre above the terrain and the water; the viewer only knows the water level
-  out.position.y = Math.max(out.position.y, minHeight + 1)
+  // The engine keeps the eye a metre above the terrain and the water; the live viewer only knows the water level
+  const floor = typeof minHeight === 'number' ? minHeight : minHeight(out.position.x, out.position.z)
+  out.position.y = Math.max(out.position.y, floor + 1)
   lookAt(out.position, _target, out.quaternion)
   out.fov = template.worldFov
+  return out
+}
+
+/** The state of the camera of the dead (FreeCamera) */
+export class DeathState {
+  /** Where the wreck faces, then where the killer is from it */
+  readonly facing = new Vector3()
+  readonly dir = new Vector3()
+  /** The wreck's place, followed with a lag: the eye hangs on this, and looks at the wreck itself */
+  readonly centre = new Vector3()
+  radius = 0
+  valid = false
+
+  reset() {
+    this.valid = false
+  }
+}
+
+/** FreeCamera's variables cam-stiffness, cam-interpolate-attachobject and deathcam-terrainoffset, and its template's FOV */
+const DEATH = { stiffness: 1.5, attach: 1.2, clearance: 0.8, fov: 1.1 }
+
+/**
+ * The camera of the dead (FreeCamera::getTransformationDeath, FreeCamera.cpp:847-945): it backs out of the wreck to three
+ * times its radius, a little above it, and swings to the side away from the killer while they live, so that they are
+ * behind the wreck in the picture.
+ */
+export function deathCamera(
+  state: DeathState,
+  position: Vector3,
+  rotation: Quaternion,
+  /** Its bounding radius, metres */
+  radius: number,
+  killer: Vector3 | null,
+  dt: number,
+  groundAt: (x: number, z: number) => number,
+  out: CameraPose,
+) {
+  const full = Math.max(radius * 3, 3)
+  if (!state.valid) {
+    forwardOf(rotation, state.facing)
+    state.dir.copy(state.facing).negate()
+    state.centre.copy(position)
+    state.radius = 0.5
+    state.valid = true
+  } else if (dt > 0) {
+    _desired.copy(state.facing).negate()
+    _desired.y += 0.3
+    _desired.normalize()
+    if (killer && state.radius > full * 0.8) {
+      _f.copy(killer).sub(position).setY(0)
+      if (_f.lengthSq() > 1e-6) state.facing.copy(_f.normalize())
+    }
+    const turn = 1 - Math.exp(-dt * DEATH.stiffness)
+    state.dir.lerp(_desired, turn)
+    if (state.dir.lengthSq() < 1e-6) state.dir.copy(_desired)
+    state.dir.normalize()
+    state.centre.lerp(position, 1 - Math.exp(-dt * DEATH.attach))
+    state.radius += (full - state.radius) * turn
+  }
+  out.position.copy(state.centre).addScaledVector(state.dir, state.radius)
+  out.position.y = Math.max(out.position.y, groundAt(out.position.x, out.position.z) + DEATH.clearance)
+  lookAt(out.position, position, out.quaternion)
+  out.fov = DEATH.fov
   return out
 }
 

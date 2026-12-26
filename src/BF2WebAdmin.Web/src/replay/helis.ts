@@ -33,6 +33,7 @@ import { viewerAssets } from '@/lib/static-assets'
 import { HeliModel as SimpleHeli } from '@/viewer/helis'
 import { MissileModel } from '@/viewer/models'
 import { DRACO, disposeTree } from '@/viewer/world'
+import { GAME_TO_LINEAR } from './arena-shading'
 
 // The replay viewer's helicopters, missile and rocket, built from the game's meshes by tools/arena-models into
 // ${viewerAssets()}/arena/models. Without those files the live viewer's low-detail models are used.
@@ -201,6 +202,57 @@ function addDamage(material: MeshStandardMaterial, damage: { value: number }) {
   material.customProgramCacheKey = () => 'burn'
 }
 
+/**
+ * The light in a cockpit, per helicopter and seat: BF2 lights it from a fixed direction in the helicopter's own frame
+ * (insideStaticSunDirection, ...Color and the mean of ...AmbientColor in ahe_*.tweak), whatever the sun does. x right, y up,
+ * z forward, as in the files; the direction is not normalized there either
+ */
+const COCKPIT_LIGHT: Record<string, { direction: [number, number, number]; color: [number, number, number]; ambient: number }[]> = {
+  ah1z: [
+    { direction: [1, -0.2, 1], color: [0.886, 0.886, 0.886], ambient: 0.267 },
+    { direction: [2, 1, 1], color: [0.906, 0.961, 0.949], ambient: 0.379 },
+  ],
+  z10: [
+    { direction: [2, 3, 2], color: [0.051, 0.059, 0.051], ambient: 0.135 },
+    { direction: [0, 2, 1], color: [0.322, 0.322, 0.322], ambient: 0.283 },
+  ],
+  havoc: [
+    { direction: [1, -1, 0.2], color: [0.451, 0.4, 0.384], ambient: 0.494 },
+    { direction: [2, 2, 1], color: [0.247, 0.247, 0.247], ambient: 0.526 },
+  ],
+}
+
+/** BF2's Cockpit technique (RaShaderBM.fx): texture x (ambient + sun), in the numbers of the texture */
+function cockpitMaterial(map: Texture | null) {
+  return new ShaderMaterial({
+    name: 'cockpit',
+    uniforms: { map: { value: map }, uToLight: { value: new Vector3() }, uSun: { value: new Color() }, uAmbient: { value: 0.3 } },
+    vertexShader: /* glsl */ `
+    varying vec2 vMapUv;
+    varying vec3 vInside;
+    void main() {
+      vMapUv = uv;
+      vInside = normal;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+    fragmentShader: /* glsl */ `
+    ${GAME_TO_LINEAR}
+    uniform sampler2D map;
+    uniform vec3 uToLight;
+    uniform vec3 uSun;
+    uniform float uAmbient;
+    varying vec2 vMapUv;
+    varying vec3 vInside;
+    void main() {
+      vec3 texel = sRGBTransferOETF(texture2D(map, vMapUv)).rgb;
+      float sun = clamp(dot(uToLight, normalize(vInside)), 0.0, 1.0);
+      gl_FragColor = vec4(gameToLinear(texel * (uAmbient + sun * uSun)), 1.0);
+      #include <colorspace_fragment>
+    }`,
+    toneMapped: false,
+  })
+}
+
 const OUTLINE_PIXELS = 2.4
 /** The silhouette shows where something hides the helicopter from this far (metres) in front of it: its own parts don't */
 const SILHOUETTE_BIAS = 9
@@ -350,6 +402,11 @@ class ArenaHeli implements HeliModel {
     const { textures, env } = this.shared
     if (name === 'glass') {
       material = new MeshPhysicalMaterial({ color: '#10181c', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.42, envMap: env, envMapIntensity: 1.1, side: FrontSide, depthWrite: false })
+    } else if (name === 'combiner') {
+      // The frame of the head-up display's glass, in the game a corner of its glass texture in the sun's light
+      material = new MeshBasicMaterial({ color: '#a6b6e2', transparent: true, opacity: this.short === 'havoc' ? 0.2 : 0.83, depthWrite: false, toneMapped: false })
+    } else if (name.endsWith('_cockpit')) {
+      material = cockpitMaterial(textures.get(`${name}.webp`) ?? null)
     } else if (name.endsWith('_blur')) {
       material = new MeshBasicMaterial({ map: textures.get(`${name}.webp`), color: '#8c9196', opacity: 0.8, transparent: true, depthWrite: false, side: DoubleSide })
     } else if (name === 'hull') {
@@ -357,7 +414,7 @@ class ArenaHeli implements HeliModel {
     } else {
       const standard = new MeshStandardMaterial({ roughness: 0.75, metalness: 0, envMap: env, envMapIntensity: 1 })
       if (name === 'weapons') standard.map = textures.get('weapons_c.webp')
-      else if (name.endsWith('_cockpit') || name.endsWith('_crew')) standard.map = textures.get(`${name}.webp`)
+      else if (name.endsWith('_crew')) standard.map = textures.get(`${name}.webp`)
       else {
         const base = name.replace('_body', '')
         standard.map = textures.get(`${base}_c.webp`)
@@ -382,6 +439,7 @@ class ArenaHeli implements HeliModel {
     }
     for (const name of ['body', 'glass', 'turret', 'sensors']) set(name, outside && !this.wrecked)
     set('interior', !outside && this.cockpit)
+    set('interior_glass', !outside && this.cockpit)
     set('wreck', outside && this.wrecked)
     this.crew.forEach((there, seat) => set(`crew${seat}`, there && !this.wrecked && (outside || (this.cockpit && seat !== this.seat))))
     const rotors = !this.wrecked && (outside || this.cockpit)
@@ -457,6 +515,14 @@ class ArenaHeli implements HeliModel {
     if (seat === this.seat && cockpit === this.cockpit) return
     this.seat = seat
     this.cockpit = cockpit
+    const light = seat === null ? undefined : COCKPIT_LIGHT[this.short]?.[seat]
+    const inside = this.materials.get(`${this.short}_cockpit`)
+    if (light && inside instanceof ShaderMaterial) {
+      const [x, y, z] = light.direction
+      inside.uniforms.uToLight.value.set(-x, -y, z)
+      inside.uniforms.uSun.value.setRGB(...light.color, LinearSRGBColorSpace)
+      inside.uniforms.uAmbient.value = light.ambient
+    }
     this.show()
   }
 

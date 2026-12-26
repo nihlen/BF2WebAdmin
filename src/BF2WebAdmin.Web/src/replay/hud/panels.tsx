@@ -294,7 +294,7 @@ export function ViewPanel({ onClose }: { onClose: () => void }) {
             ))}
           </fieldset>
         ))}
-        {range('fov', 'Field of view', 30, 80, 1, `${settings.fov}°`)}
+        {range('fov', 'Outside view', 30, 80, 1, `${settings.fov}°`)}
         {range('sensitivity', 'Mouse speed', 0.3, 3, 0.1, settings.sensitivity.toFixed(1))}
         <label className="flex items-center gap-3 px-3 py-1 text-[13px]">
           <span className="w-24 text-white/80">Quality</span>

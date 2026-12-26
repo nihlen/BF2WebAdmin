@@ -5,6 +5,15 @@ import { type IUniform, ShaderMaterial, type ShaderMaterialParameters, type Text
 
 export type Uniforms = Record<string, IUniform>
 
+export const GAME_TO_LINEAR = /* glsl */ `
+/** The game clips at 1, which turns its sunlit sand into flat patches: roll off instead */
+vec3 gameToLinear(vec3 c) {
+  c = max(c, 0.0);
+  c = mix(c, 0.75 + 0.25 * (1.0 - exp((0.75 - c) / 0.3)), vec3(greaterThan(c, vec3(0.75))));
+  return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, vec3(lessThanEqual(c, vec3(0.04045))));
+}
+`
+
 /** The light's shadow map is only for what moves (the helicopters): the map's own shadows are in its lightmaps */
 export const FRAGMENT_HEAD = /* glsl */ `
 #include <common>
@@ -17,13 +26,7 @@ export const FRAGMENT_HEAD = /* glsl */ `
 #include <shadowmask_pars_fragment>
 precision highp sampler2DArray;
 
-/** The game clips at 1, which turns its sunlit sand into flat patches: roll off instead */
-vec3 gameToLinear(vec3 c) {
-  c = max(c, 0.0);
-  c = mix(c, 0.75 + 0.25 * (1.0 - exp((0.75 - c) / 0.3)), vec3(greaterThan(c, vec3(0.75))));
-  return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, vec3(lessThanEqual(c, vec3(0.04045))));
-}
-`
+${GAME_TO_LINEAR}`
 
 export const FRAGMENT_TAIL = /* glsl */ `
   #include <tonemapping_fragment>

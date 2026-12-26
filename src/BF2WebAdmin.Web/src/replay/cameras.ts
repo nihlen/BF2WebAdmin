@@ -4,8 +4,11 @@ import {
   type CameraTemplate,
   ChaseState,
   chaseCamera,
+  DeathState,
+  deathCamera,
   FlyByState,
   flyByCamera,
+  HELI_RADIUS,
   isHelicopter,
   lookAt,
   MISSILE_CAMERA,
@@ -56,12 +59,15 @@ export type RigContext = {
   heightAt: (x: number, z: number) => number
   /** Metres from a point towards another before the terrain or a building, Infinity when nothing is between */
   blockedAt: (from: Vector3, to: Vector3) => number
+  /** Who killed a player that died at a tick, null nobody */
+  killerOf: (player: number, tick: number) => number | null
   user: OrbitInput
 }
 
 const UP = new Vector3(0, 1, 0)
 const a = makePose()
 const b = makePose()
+const past = makePose()
 const v = new Vector3()
 const w = new Vector3()
 
@@ -153,6 +159,11 @@ export class OrbitInput {
   }
 }
 
+/** A soldier's chase camera: twice a radius that is at least 2 m (Camera.cpp:768-775) */
+const SOLDIER_CAMERA: CameraTemplate = { ...seatCamera('', 0), chaseDistance: 4 }
+/** After a jump the chase camera has swung for this long before (ticks), as if it had played up to there */
+const CHASE_LEAD = 2 * TICK_RATE
+
 const VERSUS_PITCH = 0.16
 /** Where the versus camera may start: the side of the line between the crews and the height, the first with both in sight */
 const VERSUS_VIEWS = [0.16, 0.34, 0.55, 0.85].flatMap((pitch) => [0, Math.PI, 0.84, Math.PI + 0.84].map((turn) => [turn, pitch] as const))
@@ -193,9 +204,9 @@ export class Rigs {
   private readonly chaseState = new ChaseState()
   private readonly missileState = new ChaseState()
   private readonly flyByState = new FlyByState()
+  private readonly deathState = new DeathState()
+  private deathKey = ''
   private readonly pose = { position: new Vector3(), quaternion: new Quaternion(), fov: 1.1 }
-  private heading = 0
-  private headingValid = false
   private versusYaw = 0
   private versusDistance = 0
   private readonly versusCentre = new Vector3()
@@ -219,7 +230,8 @@ export class Rigs {
     this.chaseState.reset()
     this.missileState.reset()
     this.flyByState.reset()
-    this.headingValid = this.versusValid = this.topValid = this.followValid = this.flyByBlocked = false
+    this.deathState.reset()
+    this.versusValid = this.topValid = this.followValid = this.flyByBlocked = false
     this.pull = 1
     this.blockedFor = 0
     this.impactKey = -1
@@ -246,42 +258,82 @@ export class Rigs {
     position.y = Math.max(position.y, Math.max(c.heightAt(position.x, position.z), c.seaLevel) + margin)
   }
 
-  /** Behind a player's helicopter, swinging after its heading; dragging looks around it */
+  private readonly groundAt = (c: RigContext) => (x: number, z: number) => Math.max(c.heightAt(x, z), c.seaLevel)
+
+  /** The computed pose as this frame's */
+  private take(c: RigContext, out: Frame) {
+    out.position.copy(this.pose.position)
+    out.quaternion.copy(this.pose.quaternion)
+    out.fov = this.fovDegrees(this.pose.fov, c)
+  }
+
+  /** The game's chase camera (F10; front: F11) behind what a player is in. Its swing depends on the seconds before */
+  private follow(key: string, at: NonNullable<ReturnType<ReplayWorld['playerPose']>>, position: Pose, front: boolean, c: RigContext) {
+    const template = at.vehicle ? seatCamera(at.vehicle.template, at.player.seated ? at.player.seat : 0) : SOLDIER_CAMERA
+    const ground = this.groundAt(c)
+    if (c.jumped || !this.chaseState.valid || this.chaseState.subject !== key) {
+      this.chaseState.reset()
+      const from = at.vehicle ? Math.max(c.tick - CHASE_LEAD, at.vehicle.ticks[0]) : c.tick
+      for (let t = from; t < c.tick; t += 2) {
+        if (at.vehicle && c.world.vehiclePose(at.vehicle.id, t, past)) chaseCamera(this.chaseState, key, past.position, past.quaternion, template, front, 2 / TICK_RATE, ground, this.pose)
+      }
+    }
+    chaseCamera(this.chaseState, key, position.position, position.quaternion, template, front, c.dt, ground, this.pose)
+    w.set(...template.chaseOffset).setZ(-template.chaseOffset[2]).applyQuaternion(position.quaternion).add(position.position)
+    return w
+  }
+
+  /** What dragging and the wheel add to one of the game's cameras: around the point it looks at */
+  private lookAround(target: Vector3, c: RigContext, out: Frame) {
+    const { yaw, pitch, zoom } = c.user
+    if (!yaw && !pitch && zoom === 1) return
+    v.copy(out.position).sub(target)
+    const distance = v.length()
+    const up = Math.asin(MathUtils.clamp(v.y / Math.max(distance, 1e-3), -1, 1))
+    out.position.copy(target).add(offsetAt(Math.atan2(v.x, v.z) + yaw, MathUtils.clamp(up + pitch, -1.5, 1.5), distance * zoom, v))
+    this.keepAbove(out.position, c, 1)
+    lookAt(out.position, target, out.quaternion)
+  }
+
+  /** Behind a player's helicopter as in the game's own third person view; dragging looks around it */
   chase(player: number, c: RigContext, out: Frame) {
     const at = c.world.playerPose(player, c.tick, a)
     if (!at) return false
-    forwardOf(a.quaternion, v)
-    const target = yawOf(v)
-    if (!this.headingValid || c.jumped) this.heading = target
-    else this.heading = turnTowards(this.heading, target, 1 - Math.exp(-c.dt * 2.6))
-    this.headingValid = true
-    const size = at.vehicle ? (isHelicopter(at.vehicle.template) ? 25 : 14) : 5
-    w.copy(a.position).addScaledVector(UP, at.vehicle ? 2.2 : 1.4)
-    out.position.copy(w).add(offsetAt(this.heading + c.user.yaw, 0.2 + c.user.pitch, size * c.user.zoom, v))
-    this.keepAbove(out.position, c)
-    this.pullIn(w, c, out.position)
-    // Looking past it, along its heading, leaves the sky ahead in the picture
-    forwardOf(a.quaternion, v).setY(0)
-    w.addScaledVector(v, 7 * Math.max(Math.cos(c.user.yaw), 0))
-    lookAt(out.position, w, out.quaternion)
-    out.fov = c.fov
+    const target = this.follow(`chase:${player}:${at.player.root}`, at, a, false, c)
+    this.take(c, out)
+    this.lookAround(target, c, out)
     out.label = 'Chase'
     return true
   }
 
   /**
-   * A dead player's camera, as the game's: outside, around the helicopter they were shot down in as it falls and where it
-   * ended, until they spawn. Null for the living
+   * A dead player's camera, the game's own: it backs out of the wreck they were shot down in, follows it as it falls and
+   * stays where it was last, with the killer behind it, until they spawn. False for the living
    */
   down(player: number, c: RigContext, out: Frame) {
     const at = c.world.playerPose(player, c.tick, a)
     if (at?.since === undefined) return false
-    const before = c.world.playerPose(player, at.since, b)
-    forwardOf((before ? b : a).quaternion, v)
-    // A slow turn around it. Not after its heading: a wreck tumbles
-    const yaw = yawOf(v) + 0.5 + ((c.tick - at.since) / TICK_RATE) * 0.12
-    this.around(a.position, at.vehicle ? 24 : 8, 0.3, yaw, c, out)
-    this.pullIn(a.position, c, out.position)
+    const { since } = at
+    // They come back in a new helicopter, with a new camera
+    this.chaseState.reset()
+    const killer = c.killerOf(player, since)
+    const radius = at.vehicle ? HELI_RADIUS : 1
+    const ground = this.groundAt(c)
+    const step = (tick: number, dt: number) => {
+      if (!c.world.playerPose(player, tick, a)) return
+      const by = killer === null ? null : c.world.playerPose(killer, tick, b)
+      deathCamera(this.deathState, a.position, a.quaternion, radius, by && by.since === undefined ? b.position : null, dt, ground, this.pose)
+    }
+    const key = `${player}:${since}`
+    if (c.jumped || !this.deathState.valid || this.deathKey !== key) {
+      // From the death on, so that a jump into it shows what playing up to there does
+      this.deathKey = key
+      this.deathState.reset()
+      for (let tick = since; tick < c.tick; tick++) step(tick, 1 / TICK_RATE)
+      step(c.tick, 0)
+    } else step(c.tick, c.dt)
+    this.take(c, out)
+    this.lookAround(w.copy(a.position), c, out)
     out.label = 'Shot down'
     return true
   }
@@ -290,7 +342,7 @@ export class Rigs {
   orbit(player: number, c: RigContext, out: Frame) {
     const at = c.world.playerPose(player, c.tick, a)
     if (!at) return false
-    this.around(a.position, at.vehicle ? 32 : 7, 0.28, 0.6, c, out)
+    this.around(a.position, at.vehicle ? 26 : 6, 0.28, 0.6, c, out)
     this.pullIn(a.position, c, out.position)
     out.label = 'Orbit'
     return true
@@ -309,14 +361,13 @@ export class Rigs {
     if (c.jumped) this.flyByState.reset()
     c.world.velocity(at.vehicle ?? at.player.track, at.i, w)
     const { x, z } = this.flyByState.valid ? this.flyByState.point : a.position
-    flyByCamera(this.flyByState, `${player}:${at.player.root}`, a.position, a.quaternion, w, Math.max(c.heightAt(x, z), c.seaLevel) + 2, this.pose, 1)
+    flyByCamera(this.flyByState, `${player}:${at.player.root}`, a.position, a.quaternion, w, Math.max(c.heightAt(x, z), c.seaLevel), this.pose, seatCamera(at.vehicle?.template ?? '', 0).worldFov)
     out.position.copy(this.pose.position)
     out.quaternion.copy(this.pose.quaternion)
     // The point it is seen from can be behind a building: then it is followed instead, for the whole shot
     if (c.jumped) this.flyByBlocked = c.blockedAt(a.position, out.position) < out.position.distanceTo(a.position)
     if (this.flyByBlocked) return this.chase(player, c, out)
-    // A long lens as it goes away
-    out.fov = MathUtils.clamp((Math.atan(16 / Math.max(out.position.distanceTo(a.position), 1)) * 2 * 180) / Math.PI, 14, c.fov)
+    out.fov = this.fovDegrees(this.pose.fov, c)
     out.label = 'Fly-by'
     return true
   }
@@ -343,7 +394,7 @@ export class Rigs {
   tv(launch: Launch, c: RigContext, out: Frame) {
     missilePose(launch, c.tick, c.world, a)
     if (c.jumped) this.missileState.reset()
-    chaseCamera(this.missileState, `launch:${launch.index}`, a.position, a.quaternion, MISSILE_CAMERA, false, c.dt, c.seaLevel, this.pose)
+    chaseCamera(this.missileState, `launch:${launch.index}`, a.position, a.quaternion, MISSILE_CAMERA, false, c.dt, this.groundAt(c), this.pose)
     out.position.copy(this.pose.position)
     out.quaternion.copy(this.pose.quaternion)
     out.fov = this.fovDegrees(this.pose.fov, c)
@@ -505,7 +556,7 @@ export class Rigs {
    * `inside` always from the seat, whatever view they used.
    */
   pov(player: number, c: RigContext, out: Frame, inside = false): PlayerSample | null {
-    const { world, tick, dt } = c
+    const { world, tick } = c
     const at = world.playerPose(player, tick, a)
     if (!at) return null
     const p = at.player
@@ -542,14 +593,10 @@ export class Rigs {
       out.quaternion.copy(camera.quaternion)
       out.fov = this.fovDegrees(fov, c)
     }
-    const computed = () => {
-      out.position.copy(this.pose.position)
-      out.quaternion.copy(this.pose.quaternion)
-      out.fov = this.fovDegrees(this.pose.fov, c)
-    }
+    const computed = () => this.take(c, out)
     if (missile) {
       if (missile.inferred || view === 3 || view === 4) {
-        chaseCamera(this.chaseState, `missile:${key}`, missile.pose.position, missile.pose.quaternion, MISSILE_CAMERA, front && !missile.inferred, dt, c.seaLevel, this.pose)
+        chaseCamera(this.chaseState, `missile:${key}`, missile.pose.position, missile.pose.quaternion, MISSILE_CAMERA, front && !missile.inferred, c.dt, this.groundAt(c), this.pose)
         computed()
       } else direct(MISSILE_CAMERA.insideFov)
       out.tv = true
@@ -568,7 +615,7 @@ export class Rigs {
         if (p.seated) out.inside = { root: p.root, seat: p.seat, cockpit: false }
         computed()
       } else if (view === 3 || view === 4) {
-        chaseCamera(this.chaseState, key, a.position, a.quaternion, seat, front, dt, c.seaLevel, this.pose)
+        this.follow(key, at, a, front, c)
         computed()
       } else if (view === 5) {
         if (at.vehicle) world.velocity(at.vehicle, at.i, w)

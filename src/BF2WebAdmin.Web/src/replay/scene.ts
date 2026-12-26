@@ -576,8 +576,14 @@ export class ReplayScene {
   private context(dt: number, jumped: boolean): RigContext {
     return {
       world: this.world, tick: this.clock.tick, dt, jumped, width: this.container.clientWidth, height: this.container.clientHeight, fov: this.settings.fov,
-      seaLevel: this.seaLevel, heightAt: (x, z) => this.heightAt(x, z), blockedAt: this.blockedAt, user: this.orbit,
+      seaLevel: this.seaLevel, heightAt: (x, z) => this.heightAt(x, z), blockedAt: this.blockedAt, killerOf: this.killerOf, user: this.orbit,
     }
+  }
+
+  /** The wreck breaks up, and the player dies, a moment before or after the kill's event */
+  private readonly killerOf = (player: number, tick: number) => {
+    const attacker = this.match.kills.find((k) => k.victims.includes(player) && Math.abs(k.t - tick) < TICK_RATE)?.attacker
+    return attacker === undefined || attacker < 0 || attacker === player ? null : attacker
   }
 
   private rig(mode: CameraMode, player: number, launch: Launch | null, c: RigContext, out: Frame): boolean {
@@ -622,6 +628,7 @@ export class ReplayScene {
       this.frame.label = 'Free'
       this.frame.fov = this.settings.fov
       this.shownMode = 'free'
+      this.setNear(this.frame)
       this.viewKey = 'free'
       this.blend = 1
       if (Math.abs(this.camera.fov - this.settings.fov) > 1e-3) {
@@ -677,6 +684,15 @@ export class ReplayScene {
       frame.fov = this.blendFrom.fov + (frame.fov - this.blendFrom.fov) * u
     }
     applyFrame(this.camera, frame)
+    this.setNear(frame)
+  }
+
+  /** The head-up display's frame is 28 cm from the pilot's eyes */
+  private setNear(frame: Frame) {
+    const near = frame.inside?.cockpit ? 0.1 : 0.3
+    if (this.camera.near === near) return
+    this.camera.near = near
+    this.camera.updateProjectionMatrix()
   }
 
   private updateVehicles(tick: number, dt: number) {

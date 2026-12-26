@@ -104,8 +104,22 @@ The player corrects two things when it opens a file (`src/replay/settle.ts`); th
 - A seat's camera that moves less than 3 cm in its vehicle stands still. The recorded place is rounded in the world and
   not in the helicopter, so the cockpit and the crew shook around a camera that was itself smooth.
 
-Whoever is watched and shot down is followed from outside: their wreck as it falls, and the place where it went down,
-until they spawn again. A TV missile's explosion whitens the picture (`src/replay/flash.ts`): fully for the gunner who
+**The cameras of a player are the game's own** (`src/viewer/cameras.ts`, from OpenBF2's `Camera.cpp` and `FreeCamera.cpp`
+and the values in `ahe_*.tweak`), with its field of view of 1.1 radians (63 degrees, the TV's 0.6):
+
+- **Player's view and cockpit:** the recorded camera object. The cockpit has the game's fixed light, not the sun's.
+- **Chase:** 23 m (AH-1Z) or 28 m (Z-10) from a point 6 m ahead of and 2.5 m above the helicopter, along its own back axis
+  tilted up by a quarter, swinging after it by 2 a second. It tilts with the helicopter and goes through walls, as in the
+  game; dragging and the wheel are the player's own addition.
+- **Shot down:** it backs out of the wreck to three radii and swings until the killer is behind it, then stays where the
+  wreck was last, until they spawn again.
+- **Fly-by:** the game's points and field of view. The next point comes when the helicopter has flown past, not on a timer.
+
+A jump into a chase or a death works out the seconds before, so that a paused link shows what playing up to there does.
+Orbit, versus, tactical, the camera behind a missile and the one at a hit are not in the game; "Field of view" in the View
+panel is for them and the free camera.
+
+A TV missile's explosion whitens the picture (`src/replay/flash.ts`): fully for the gunner who
 steers it, less with the distance for a camera near it.
 
 The **TV cursor is not in a recording**. The server gets the gunner's aim as an event which the admin channel does not

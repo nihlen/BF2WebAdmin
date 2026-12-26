@@ -9,6 +9,7 @@ Every helicopter is a node <vehicle> with the children
     sensors > optics        the TV camera's ball, which turns with the gunner's aim
     main_rotor, tail_rotor  at their hubs: blades and hub to spin around Y and X, with a child *_blur (the game's disc)
     interior                the cockpit the game draws for its own crew (geometry 0)
+    interior_glass          the frame of its head-up display's glass, where it has one
     wreck                   the game's burnt-out hull (geometry 2)
     crew0, crew1            the pilot and the gunner in their seats
     hull                    a small welded shell for the outline and the silhouette
@@ -272,6 +273,10 @@ def main():
             rest[name] = (prot @ rot, ppos + prot @ pos)
         inside = [q for g, ps in split(mesh.geometry(0, 0), parts, short).items() for q in place(ps, *rest[g])]
         make_object(f"{short}_interior", [p for p in inside if p[0] != "glass"], root)
+        # The frame of the head-up display's glass, close before the pilot's eyes
+        combiner = [("combiner", *p[1:]) for p in inside if p[0] == "glass"]
+        if combiner:
+            make_object(f"{short}_interior_glass", combiner, root)
 
         make_object(f"{short}_wreck", whole(mesh.geometry(2, 0), short), root)
         low = split(mesh.geometry(1, 2), parts, short)

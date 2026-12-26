@@ -125,7 +125,7 @@ export class ReplayScene {
   private settings: Settings
   private clean = false
 
-  private mode: CameraMode = 'auto'
+  private mode: CameraMode = 'follow'
   private player: number
   private launch: Launch | null = null
   private frameHandle = 0

@@ -126,8 +126,8 @@ Orbit, versus, tactical, the camera behind a missile and the one at a hit are no
 panel is for them and the free camera.
 
 Two views choose their camera themselves. **Auto** (`5`) is the chase camera of the picked player's helicopter and rides
-their crew's TV missiles while they fly. The **Director** (`G`) plans shots over the whole match (`src/replay/director.ts`)
-and opens on the first USMC player, who is also the one picked at the start. It stays on a missile through its hit: from
+their crew's TV missiles while they fly; a replay opens in it, on the first USMC player. The **Director** (`G`) plans shots
+over the whole match (`src/replay/director.ts`) and starts with the same player. It stays on a missile through its hit: from
 the missile's nose the picture goes white, then the camera backs away along the missile's path with the wreck in view.
 Both leave a miss 0.6 s after it has passed its target, or, when it came near nobody, when its gunner no longer turns it
 (`rideEnd` in `src/replay/match.ts`); the Director then goes to the helicopter that got away, and never spends more than

@@ -59,7 +59,7 @@ export type HudState = {
 
 export const initialHud: HudState = {
   ready: false, tick: 0, playing: false, speed: 1, effectiveSpeed: 1, replaying: false, loop: null, loopStart: null, round: -1, roundClock: 0, live: false, crews: null, kills: [], chat: [],
-  banner: null, camera: 'auto', shot: 'versus', cameraLabel: '', observed: null, range: null, launch: null, fps: 0,
+  banner: null, camera: 'follow', shot: 'chase', cameraLabel: '', observed: null, range: null, launch: null, fps: 0,
 }
 
 export class HudStore {

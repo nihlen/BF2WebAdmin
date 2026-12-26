@@ -25,6 +25,7 @@ import {
   Settings2,
   SkipBack,
   SkipForward,
+  SwitchCamera,
   Swords,
   Tv,
 } from 'lucide-react'
@@ -41,6 +42,7 @@ export type Panel = 'missiles' | 'stats' | 'view' | 'help' | null
 export const cameras: { mode: CameraMode; label: string; key: string; icon: React.ComponentType; title: string }[] = [
   { mode: 'auto', label: 'Director', key: 'G', icon: Clapperboard, title: 'Picks the shots by itself, from the launches and kills it knows are coming' },
   { mode: 'pov', label: "Player's view", key: 'V', icon: Eye, title: "What the player's own camera showed, with the TV missile's picture" },
+  { mode: 'follow', label: 'Auto', key: '5', icon: SwitchCamera, title: "Behind the player's helicopter, and on their crew's TV missiles while they fly" },
   { mode: 'cockpit', label: 'Cockpit', key: 'B', icon: Crosshair, title: 'From the seat, whatever view the player used' },
   { mode: 'chase', label: 'Chase', key: 'C', icon: Plane, title: 'Behind the helicopter: drag to look around, wheel to zoom' },
   { mode: 'orbit', label: 'Orbit', key: 'O', icon: Orbit, title: 'Around the helicopter' },

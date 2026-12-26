@@ -6,7 +6,7 @@ import { makeFrame, type OrbitInput, Rigs } from './cameras.ts'
 import { PlaybackClock } from './clock.ts'
 import { launchPriority, planShots, shotAt } from './director.ts'
 import { type HullMesh, hullDistance, hullMesh, measureHulls } from './hull.ts'
-import { buildMatch, isAttackHeli, launchKeyTick, type Match, passedNear, roundIndexAt, scoreAt, summaryCrews } from './match.ts'
+import { buildMatch, isAttackHeli, launchKeyTick, type Match, passedNear, rideEnd, roundIndexAt, scoreAt, steeredUntil, summaryCrews } from './match.ts'
 import { createMockReplay } from './mock.ts'
 import { launchText, plainText } from './format-text.ts'
 import { settleFlights, settleReplay, steadyCamera } from './settle.ts'
@@ -182,14 +182,40 @@ test('statistics add up', () => {
 })
 
 test('the director covers the match without holes, shows every kill and keeps its shots', () => {
-  const shots = planShots(match, replay.startTick, replay.endTick)
+  const world = new ReplayWorld(replay, match)
+  const shots = planShots(match, replay.startTick, replay.endTick, { pilotOf: (root, tick) => world.crewOf(root, tick)[0]?.id ?? -1, opensOn: 1 })
+  assert.equal(shotAt(shots, match.firstAction)?.player, 1)
   assert.equal(shots[0].from, replay.startTick)
   assert.equal(shots.at(-1)!.to, replay.endTick)
   for (let i = 1; i < shots.length; i++) assert.equal(shots[i].from, shots[i - 1].to)
-  for (const kill of match.kills) assert.equal(shotAt(shots, kill.t)?.camera, 'impact')
+  // On the missile through its hit, and off one that has passed
+  for (const l of match.launches.filter((x) => x.outcome === 'kill')) {
+    for (const t of [l.end - 1, l.end + 1]) assert.deepEqual([shotAt(shots, t)?.launch, ['missile', 'tv'].includes(shotAt(shots, t)!.camera)], [l.index, true])
+    assert.equal(shotAt(shots, l.end + 30)?.camera, 'missile')
+  }
+  for (const l of match.launches.filter((x) => passedNear(x) && x.end - x.closest!.tick > 40)) assert.notEqual(shotAt(shots, l.end)?.launch, l.index)
   const short = shots.filter((s) => s.to - s.from < 20)
   assert.equal(short.length, 0, JSON.stringify(short))
   assert.ok(match.launches.some((l) => launchPriority(l) === 100))
+})
+
+test('a missile is worth riding until it hits, has passed or is no longer turned', () => {
+  const hit = match.launches.find((l) => l.kind === 'tv' && l.outcome === 'kill' && l.track)!
+  assert.equal(rideEnd(hit), hit.end)
+  const ticks = Int32Array.from({ length: 101 }, (_, i) => 1000 + i)
+  const flight = (turnedFor: number, closest: number | null) => ({
+    ...hit, start: 1000, end: 1100, impact: -1, outcome: 'miss' as const,
+    track: { ...hit.track!, ticks, rot: Float32Array.from({ length: 303 }, (_, i) => (i % 3 ? 0 : Math.min(i / 3, turnedFor))) },
+    closest: closest === null ? null : { ...hit.closest!, tick: closest, tested: 6 },
+  })
+  assert.equal(steeredUntil(flight(50, null)), 1050)
+  assert.equal(rideEnd(flight(50, null)), 1058)
+  assert.equal(rideEnd(flight(100, null)), 1100)
+  // Turned to the end, but it has passed
+  assert.equal(rideEnd(flight(100, 1060)), 1078)
+  // Straight at them without a turn: it is watched to the pass
+  assert.equal(rideEnd(flight(0, 1060)), 1078)
+  assert.equal(rideEnd(flight(0, null)), 1036)
 })
 
 test('the distance to a hull is to its nearest face, edge or corner, and 0 through it', () => {

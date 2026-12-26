@@ -1,4 +1,5 @@
-import { Vector3 } from 'three'
+import { Quaternion, Vector3 } from 'three'
+import { rotToQuaternion } from '../viewer/coords.ts'
 import { indexAt, presentAt, samplePosition } from './track.ts'
 import { type MissileTrace, type PlayerTrack, type ProjectileTrack, type Replay, type ReplayEvent, type ReplayPlayer, type ReplayRound, type ReplaySummary, TICK_RATE, type VehicleTrack } from './types.ts'
 
@@ -420,6 +421,35 @@ export function scoreStart(rounds: ReplayRound[]) {
 const NEAR_PASS = 20
 
 export const passedNear = (l: Launch) => l.outcome !== 'hit' && l.outcome !== 'kill' && l.closest !== null && l.closest.tested < NEAR_PASS && l.closest.tick > l.start + 5
+
+export const hitTarget = (l: Launch) => l.outcome === 'hit' || l.outcome === 'kill'
+
+const _turn = [new Quaternion(), new Quaternion()]
+
+/** The last tick its gunner turned a missile: one that flies on without them keeps its direction to the end */
+export function steeredUntil({ track, start, end }: Launch) {
+  if (!track) return end
+  const { ticks, rot } = track
+  const at = (i: number, out: Quaternion) => rotToQuaternion([rot[i * 3], rot[i * 3 + 1], rot[i * 3 + 2]], out)
+  let i = ticks.length - 1
+  while (i > 0 && (ticks[i] > end || at(i, _turn[0]).angleTo(at(i - 1, _turn[1])) < 0.001)) i--
+  return Math.max(ticks[i], start)
+}
+
+/**
+ * Until when a missile is worth riding: to its hit, else until just after it passed its target, or until its gunner left
+ * it when it came near nobody
+ */
+export function rideEnd(l: Launch) {
+  if (hitTarget(l)) return l.end
+  let until = l.end
+  if (passedNear(l)) until = l.closest!.tick + 0.6 * TICK_RATE
+  else {
+    const turned = steeredUntil(l)
+    if (l.end - turned > 0.6 * TICK_RATE) until = turned + 0.25 * TICK_RATE
+  }
+  return Math.round(Math.min(Math.max(until, l.start + 1.2 * TICK_RATE), l.end))
+}
 
 /** The tick a launch is about: its hit, or its closest approach, or where it ended */
 export function launchKeyTick(l: Launch) {

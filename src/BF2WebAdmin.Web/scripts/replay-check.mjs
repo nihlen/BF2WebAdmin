@@ -70,7 +70,7 @@ const parts = {
     check('dragging the timeline seeks', Math.abs(share - 0.6) < 0.02, share.toFixed(3))
     // Every key
     const camera = {}
-    for (const [key, mode] of Object.entries({ KeyV: 'pov', KeyB: 'cockpit', KeyC: 'chase', KeyO: 'orbit', KeyT: 'missile', KeyY: 'tv', KeyU: 'versus', KeyK: 'flyby', KeyI: 'top', KeyF: 'free', KeyG: 'auto' })) {
+    for (const [key, mode] of Object.entries({ KeyV: 'pov', Digit5: 'follow', KeyB: 'cockpit', KeyC: 'chase', KeyO: 'orbit', KeyT: 'missile', KeyY: 'tv', KeyU: 'versus', KeyK: 'flyby', KeyI: 'top', KeyF: 'free', KeyG: 'auto' })) {
       await page.keyboard.press(key)
       await page.waitForTimeout(60)
       const now = await scene(page, (r) => r.cameraMode)

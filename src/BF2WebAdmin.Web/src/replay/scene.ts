@@ -33,7 +33,7 @@ import { Flash } from './flash'
 import { plainText } from './format-text'
 import { type HullMesh, hullMesh, measureHulls } from './hull'
 import { type HudCrew, type HudObserved, HudStore, initialHud } from './hud-store'
-import { buildMatch, crewIndexOf, damageTaken, isAttackHeli, type Launch, launchKeyTick, type Match, roundIndexAt, scoreAt, shortName, TV_RELOAD_TICKS } from './match'
+import { buildMatch, crewIndexOf, damageTaken, hitTarget, isAttackHeli, type Launch, launchKeyTick, type Match, rideEnd, roundIndexAt, scoreAt, shortName, TV_RELOAD_TICKS } from './match'
 import { Ribbon, setRibbonResolution } from './ribbon'
 import { type Settings, withoutOverlays } from './settings'
 import { settleReplay } from './settle'
@@ -121,7 +121,7 @@ export class ReplayScene {
   private clean = false
 
   private mode: CameraMode = 'auto'
-  private player = -1
+  private player: number
   private launch: Launch | null = null
   private frameHandle = 0
   private lastTime = 0
@@ -140,7 +140,6 @@ export class ReplayScene {
   private pixelRatio = 1
   private slowFrames = 0
   /** Where the auto-director's `impact` shot turns to */
-  private impactTurn = 0
 
   constructor(container: HTMLElement, replay: Replay, settings: Settings) {
     replay = settleReplay(replay)
@@ -150,7 +149,8 @@ export class ReplayScene {
     this.settings = settings
     this.match = buildMatch(replay)
     this.world = new ReplayWorld(replay, this.match)
-    this.shots = planShots(this.match, replay.startTick, replay.endTick)
+    this.shots = this.plan()
+    this.player = this.firstPlayer()
     this.clock = new PlaybackClock(replay.startTick, replay.endTick)
     this.clock.dead = this.match.dead
     this.clock.slow = this.match.kills.map((k) => ({ from: k.t - TICK_RATE * 0.9, to: k.t + TICK_RATE * 0.6 }))
@@ -220,7 +220,7 @@ export class ReplayScene {
     // The misses in metres from the hull, before anything shows or plans with them
     await measureHulls(this.match.launches, this.replay, hullsOf(this.hitboxes))
     if (this.disposed) return
-    this.shots = planShots(this.match, this.replay.startTick, this.replay.endTick)
+    this.shots = this.plan()
     this.arena.setQuality(this.settings.quality)
     // A map without models has no sky: the haze's colour
     if (this.scene.background === background && this.scene.fog) this.scene.background = this.scene.fog.color
@@ -245,6 +245,18 @@ export class ReplayScene {
     this.jumped = true
     if (!this.startPaused) this.clock.play()
     this.frameHandle = requestAnimationFrame(this.animate)
+  }
+
+  private plan() {
+    const pilotOf = (root: number, tick: number) => this.world.crewOf(root, tick).find((p) => p.seat === 0)?.id ?? -1
+    return planShots(this.match, this.replay.startTick, this.replay.endTick, { pilotOf, opensOn: this.firstPlayer() })
+  }
+
+  /** Who is picked when it opens: the first of the crew that starts as USMC */
+  private firstPlayer() {
+    const { rounds, firstAction } = this.match
+    const crew = rounds[0]?.teams[1] === 2 ? 1 : 0
+    return ([crew, 1 - crew] as (0 | 1)[]).flatMap((c) => this.world.lineUp(c, firstAction)).find((x) => x.id >= 0)?.id ?? -1
   }
 
   /** Something for the metal and glass to reflect when the arena brings nothing */
@@ -323,7 +335,7 @@ export class ReplayScene {
 
   /** Picks a player: the auto-director and the cameras without a subject go to the chase camera on them */
   setPlayer(player: number) {
-    const keeps = FOLLOWING.includes(this.mode)
+    const keeps = this.mode === 'follow' || FOLLOWING.includes(this.mode)
     this.setCamera(keeps ? this.mode : 'pov', player)
   }
 
@@ -331,7 +343,7 @@ export class ReplayScene {
   private takeOver() {
     if (this.mode !== 'auto') return
     const shot = shotAt(this.shots, this.clock.tick)
-    if (!shot || shot.camera === 'pov' || shot.camera === 'tv' || shot.camera === 'impact') return
+    if (!shot || shot.camera === 'pov' || shot.camera === 'tv') return
     this.mode = shot.camera
     if (shot.player >= 0) this.player = shot.player
     this.lastHud = 0
@@ -538,7 +550,7 @@ export class ReplayScene {
     }
     // Its own gunner's picture, or the missile's
     const own = ['pov', 'cockpit', 'tv'].includes(this.shownMode)
-    if (this.settings.effects && !(this.analysis && !this.clean)) this.flash?.update(tick, this.camera.position, own ? this.observedId : -1)
+    if (this.settings.effects && !(this.analysis && !this.clean)) this.flash?.update(tick, this.camera.position, own ? (this.frame.riding?.owner ?? this.observedId) : -1)
     else if (this.flash) this.flash.mesh.visible = false
     this.arena?.update(this.camera, dtMs / 1000)
     this.hideCursor()
@@ -606,7 +618,7 @@ export class ReplayScene {
       case 'tv':
         return launch ? this.rigs.tv(launch, c, out) : this.rig('pov', player, null, c, out)
       case 'impact':
-        return launch ? this.rigs.impact(launch, c, out, this.impactTurn) : this.rigs.versus(c, out)
+        return launch ? this.rigs.impact(launch, c, out) : this.rigs.versus(c, out)
       case 'top':
         return this.rigs.top(c, out)
       default:
@@ -615,11 +627,19 @@ export class ReplayScene {
   }
 
   /** The missile the missile cameras ride on: the selected one, else the player's (or anyone's) in the air, held a moment */
-  private launchFor(player: number) {
+  private launchFor(player: number, mode: CameraMode) {
     if (this.launch) return this.launch
     const { tick } = this.clock
-    const flying = this.match.launches.filter((l) => l.kind === 'tv' && tick >= l.start && tick <= l.end + TICK_RATE)
+    const held = (l: Launch) => (mode === 'missile' && hitTarget(l) ? 2.5 : 1) * TICK_RATE
+    const flying = this.match.launches.filter((l) => l.kind === 'tv' && tick >= l.start && tick <= l.end + held(l))
     return flying.findLast((l) => l.owner === player) ?? flying.at(-1) ?? null
+  }
+
+  /** The missile the Auto view is on: the one in the air of the player's crew, a moment longer when it hits */
+  private rideFor(player: number) {
+    const { tick } = this.clock
+    const crew = crewIndexOf(this.replay, this.match.crews, player, tick)
+    return this.match.launches.findLast((l) => l.kind === 'tv' && (l.owner === player || (crew !== null && l.crew === crew)) && tick >= l.start && tick <= rideEnd(l) + (hitTarget(l) ? 0.3 * TICK_RATE : 0)) ?? null
   }
 
   private shownMode: CameraMode = 'versus'
@@ -651,17 +671,21 @@ export class ReplayScene {
     let { player } = this
     let launch: Launch | null
     let key: string
+    let glide = false
     if (mode === 'auto') {
       const shot = shotAt(this.shots, tick)
       if (!shot) return
       mode = shot.camera
       player = shot.player
-      launch = shot.launch >= 0 ? this.match.launches[shot.launch] : this.launchFor(player)
-      this.impactTurn = shot.camera === 'impact' ? ((tick - shot.from) / TICK_RATE) * 0.14 : 0
+      launch = shot.launch >= 0 ? this.match.launches[shot.launch] : this.launchFor(player, mode)
+      glide = shot.glide === true
       key = `auto:${shot.from}`
+    } else if (mode === 'follow') {
+      launch = this.rideFor(player)
+      mode = launch ? 'tv' : 'chase'
+      key = `follow:${player}:${launch?.index ?? ''}`
     } else {
-      launch = this.launchFor(player)
-      this.impactTurn = 0
+      launch = this.launchFor(player, mode)
       key = `${mode}:${player}:${mode === 'missile' || mode === 'tv' || mode === 'impact' ? (launch?.index ?? '') : ''}`
     }
     this.shownMode = mode
@@ -680,7 +704,7 @@ export class ReplayScene {
     if (!this.rig(mode, player, launch, this.context(dt, jumped || changed), frame)) return
     if (changed) {
       const near = this.blendFrom.position.distanceTo(frame.position) < BLEND_DISTANCE
-      this.blend = near && !jumped && !frame.cut && !this.blendFrom.cut ? 0 : 1
+      this.blend = near && !jumped && (glide || (!frame.cut && !this.blendFrom.cut)) ? 0 : 1
     } else if (jumped) this.blend = 1
     if (this.blend < 1) {
       this.blend = Math.min(this.blend + dtMs / BLEND_MS, 1)

@@ -132,7 +132,7 @@ function restoreFromUrl(scene: ReplayScene) {
   if (tick !== null) scene.clock.seek(scene.replay.startTick + tick)
   // The camera around a hit has no button of its own
   const mode = camera === 'impact' ? camera : cameras.find((c) => c.mode === camera)?.mode
-  if (mode || player >= 0) scene.setCamera(mode ?? 'pov', player)
+  if (mode || player >= 0) scene.setCamera(mode ?? 'pov', player >= 0 ? player : undefined)
   if (shot !== null && scene.match.launches[shot]) scene.selectLaunch(shot)
   scene.startPaused = paused
 }
@@ -306,7 +306,7 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   useEffect(() => {
     const { clock } = scene
     const setCamera = (mode: CameraMode) => scene.setCamera(mode, scene.playerId < 0 ? scene.observedId : scene.playerId)
-    const byKey = new Map(cameras.map((c) => [`Key${c.key}`, c.mode]))
+    const byKey = new Map(cameras.map((c) => [`${/\d/.test(c.key) ? 'Digit' : 'Key'}${c.key}`, c.mode]))
     const typing = (e: KeyboardEvent) =>
       e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && !['checkbox', 'radio', 'range', 'button'].includes(e.target.type)) || e.target instanceof HTMLSelectElement
 

@@ -19,14 +19,14 @@ import {
 } from '../viewer/cameras.ts'
 import { forwardOf } from '../viewer/coords.ts'
 import { Drag } from '../viewer/drag.ts'
-import { type Launch, launchKeyTick } from './match.ts'
+import { hitTarget, type Launch, launchKeyTick } from './match.ts'
 import { type ProjectileTrack, TICK_RATE } from './types.ts'
 import { type PlayerSample, type Pose, makePose, type ReplayWorld } from './world.ts'
 
 // Every camera of the player. A rig works out one frame's pose from the replay at a tick; CameraDirector (scene.ts) blends
 // between them. The player's own view is the live viewer's: the game's cameras rebuilt from the recorded camera object.
 
-export type CameraMode = 'auto' | 'pov' | 'cockpit' | 'chase' | 'orbit' | 'flyby' | 'missile' | 'tv' | 'versus' | 'top' | 'free' | 'impact'
+export type CameraMode = 'auto' | 'pov' | 'follow' | 'cockpit' | 'chase' | 'orbit' | 'flyby' | 'missile' | 'tv' | 'versus' | 'top' | 'free' | 'impact'
 
 export type Frame = {
   position: Vector3
@@ -398,8 +398,17 @@ export class Rigs {
     const yaw = yawOf(this.followDirection)
     const pitch = Math.asin(MathUtils.clamp(-this.followDirection.y, -1, 1))
     out.position.copy(a.position).add(offsetAt(yaw + c.user.yaw, MathUtils.clamp(pitch + 0.17 + c.user.pitch, -1.5, 1.5), 8.5 * c.user.zoom, w))
-    this.keepAbove(out.position, c, 1)
     w.copy(a.position).addScaledVector(this.followDirection, 14 * Math.max(Math.cos(c.user.yaw), 0))
+    // After its hit it backs away along the missile's path and keeps what was hit in the picture, as it falls
+    const after = hitTarget(launch) ? (c.tick - launch.end) / TICK_RATE : 0
+    if (after > 0 && launch.hitRoot && c.world.wreckPose(launch.hitRoot, launch.end, c.tick, b)) {
+      const u = MathUtils.smoothstep(after, 0, 1.4)
+      const anchor = a.position.lerp(b.position, u)
+      const distance = (8.5 + 17 * u) * c.user.zoom
+      out.position.copy(anchor).add(offsetAt(yaw + c.user.yaw, MathUtils.clamp(pitch + 0.17 + 0.1 * u + c.user.pitch, -1.5, 1.5), distance, v))
+      w.lerp(anchor, u)
+    }
+    this.keepAbove(out.position, c, 1)
     lookAt(out.position, w, out.quaternion)
     out.fov = c.fov
     out.label = 'Missile'
@@ -421,7 +430,7 @@ export class Rigs {
   }
 
   /** Around where a missile hit or came closest */
-  impact(launch: Launch, c: RigContext, out: Frame, turn = 0) {
+  impact(launch: Launch, c: RigContext, out: Frame) {
     const at = launchKeyTick(launch)
     missilePose(launch, at, c.world, a)
     let distance = 26
@@ -447,7 +456,7 @@ export class Rigs {
         if (free >= 1) break
       }
     }
-    this.around(a.position, distance, this.impactView.pitch, across + this.impactView.yaw + turn, c, out)
+    this.around(a.position, distance, this.impactView.pitch, across + this.impactView.yaw, c, out)
     out.label = 'Impact'
     return true
   }

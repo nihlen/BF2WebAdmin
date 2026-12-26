@@ -125,6 +125,16 @@ export class ReplayWorld {
     return { player: p, vehicle: vehicle.track, i: k, since: at }
   }
 
+  /** A vehicle that was hit at `since`: as it flies on, or falls and where it was last */
+  wreckPose(root: number, since: number, tick: number, out: Pose) {
+    const at = this.vehicleAt(root, since)
+    if (!at) return false
+    const last = wreckEnd(at.track, at.i)
+    const shown = Math.min(tick, at.track.ticks[last])
+    this.pose(at.track, Math.min(Math.max(indexAt(at.track.ticks, shown), 0), last), shown, out)
+    return true
+  }
+
   /** A soldier's own place; false without one */
   private ownPose(track: PlayerTrack, i: number, out: Pose) {
     if (!track.pos[i * 3] && !track.pos[i * 3 + 1] && !track.pos[i * 3 + 2]) return false

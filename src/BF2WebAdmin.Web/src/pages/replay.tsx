@@ -177,18 +177,24 @@ function MoreRecorded({ id, onReload }: { id: string; onReload: () => void }) {
   )
 }
 
+/** Tab held longer than this only shows the scoreboard for as long */
+const TAB_HOLD_MS = 300
+
 function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   const scene = useScene()
   const navigate = useNavigate()
   const settings = useSettings()
   // A link to a missile opens with its numbers
   const [panel, setPanel] = useState<Panel>(() => (scene.selectedLaunch && window.innerWidth >= 640 ? 'missiles' : null))
-  const panelBefore = useRef(panel)
+  const panelNow = useRef(panel)
   useEffect(() => {
     // Closing the missiles leaves the picked one: the view and the speed go back to what they were
-    if (panelBefore.current === 'missiles' && panel === null) scene.selectLaunch(null)
-    panelBefore.current = panel
+    if (panelNow.current === 'missiles' && panel === null) scene.selectLaunch(null)
+    panelNow.current = panel
   }, [scene, panel])
+  /** Another panel over a picked missile's gives its place back when it closes */
+  const close = useCallback(() => setPanel((p) => (p !== 'missiles' && scene.selectedLaunch ? 'missiles' : null)), [scene])
+  const toggle = useCallback((name: Panel) => (panelNow.current === name ? close() : setPanel(name)), [close])
   const [hud, setHud] = useState<HudMode>('full')
   // Counts the changes: each shows for a moment what is on
   const [hudChanges, setHudChanges] = useState(0)
@@ -318,10 +324,28 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
     const typing = (e: KeyboardEvent) =>
       e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && !['checkbox', 'radio', 'range', 'button'].includes(e.target.type)) || e.target instanceof HTMLSelectElement
 
+    // Tab shows the scoreboard: a tap opens or closes it, held down it goes when the key comes up, as in the game
+    let tab: { at: number; before: Panel } | null = null
+    const releaseTab = (always: boolean) => {
+      if (tab && (always || performance.now() - tab.at > TAB_HOLD_MS)) setPanel(tab.before)
+      tab = null
+    }
+
     const down = (e: KeyboardEvent) => {
-      if (typing(e) || e.ctrlKey || e.metaKey) return
       // An open menu has the keys
-      if (e.target instanceof Element && e.target.closest('[role=menu]')) return
+      if (e.ctrlKey || e.metaKey || (e.target instanceof Element && e.target.closest('[role=menu]'))) return
+      // Shift and Tab still goes through the buttons, for those who play without a mouse
+      if (e.code === 'Tab' && !e.altKey && !e.shiftKey) {
+        e.preventDefault()
+        if (e.repeat) return
+        if (panelNow.current === 'stats') close()
+        else {
+          tab = { at: performance.now(), before: panelNow.current }
+          setPanel('stats')
+        }
+        return
+      }
+      if (typing(e)) return
       const flying = SPECTATOR_KEYS.has(e.code) && !e.code.startsWith('Arrow')
       if (flying) {
         if (isSpectatorMoveKey(e.code) && scene.cameraMode !== 'free') scene.setCamera('free')
@@ -336,7 +360,7 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
       if (e.target instanceof HTMLInputElement && e.target.type === 'range' && e.code.startsWith('Arrow')) return
       const mode = byKey.get(e.code)
       if (mode) setCamera(mode)
-      else if (e.key === '?') setPanel((p) => (p === 'help' ? null : 'help'))
+      else if (e.key === '?') toggle('help')
       else if (/^Digit[1-4]$/.test(e.code)) pickPlayer(Number(e.code.slice(5)) - 1)
       else {
         switch (e.code) {
@@ -354,8 +378,8 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
           case 'KeyP': scene.seekKill(-1); break
           case 'KeyR': scene.instantReplay(); break
           case 'KeyL': scene.toggleLoop(); break
-          case 'KeyM': setPanel((p) => (p === 'missiles' ? null : 'missiles')); break
-          case 'KeyJ': setPanel((p) => (p === 'stats' ? null : 'stats')); break
+          case 'KeyM': toggle('missiles'); break
+          case 'KeyJ': toggle('stats'); break
           case 'KeyX': updateSettings({ xray: !getSettings().xray }); break
           case 'KeyH': showHud(hudModes[(hudModes.findIndex((m) => m.mode === hudNow.current) + 1) % hudModes.length].mode); break
           case 'KeyZ': scene.inspectLaunch(); break
@@ -363,7 +387,7 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
           case 'Equal': scene.changeFlySpeed(1.4); break
           case 'Enter': toggleFullscreen(); break
           case 'Escape':
-            if (document.querySelector('[data-replay-panel]')) setPanel(null)
+            if (document.querySelector('[data-replay-panel]')) close()
             else if (hudNow.current !== 'full') showHud('full')
             else scene.selectLaunch(null)
             break
@@ -374,9 +398,13 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
     }
     const up = (e: KeyboardEvent) => {
       scene.setKey(e.code, false)
+      if (e.code === 'Tab') releaseTab(false)
       if (e.code === 'AltLeft' || e.code === 'AltRight') e.preventDefault()
     }
-    const blur = () => scene.clearKeys()
+    const blur = () => {
+      scene.clearKeys()
+      releaseTab(true)
+    }
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
     window.addEventListener('blur', blur)
@@ -385,7 +413,7 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
       window.removeEventListener('keyup', up)
       window.removeEventListener('blur', blur)
     }
-  }, [scene, pickPlayer, toggleFullscreen, showHud])
+  }, [scene, pickPlayer, toggleFullscreen, showHud, close, toggle])
 
   useEffect(() => {
     // The game's TV effect: black becomes 0.16 and white 0.75. On the very frame the picture changes, which the HUD's state
@@ -400,7 +428,6 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
     return () => void scene.onFrame.delete(frame)
   }, [scene, settings.tvFilter])
 
-  const close = () => setPanel(null)
   const away = settings.autoHide && idle && playing && !panel && !menu
   // Name plates and buttons do not take the canvas' drags: only the parts that need the pointer have it
   return (
@@ -446,7 +473,7 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
           <div ref={controls} className={cn('relative transition-[opacity,margin] duration-300', away && 'pointer-events-none opacity-0 [&_*]:!pointer-events-none')}>
             <Controls
               panel={panel}
-              setPanel={setPanel}
+              onPanel={toggle}
               onShare={() => void share()}
               onScreenshot={() => void screenshot()}
               onClip={clip}
@@ -462,10 +489,11 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
               {panel === 'missiles' ? <MissilePanel onClose={close} /> : <ViewPanel onClose={close} />}
             </div>
           )}
-          {(panel === 'stats' || panel === 'help') && (
-            <div data-replay-panel className="absolute inset-x-3 top-[88px] bottom-[130px] flex items-center justify-center">{panel === 'stats' ? <StatsPanel onClose={close} /> : <HelpPanel onClose={close} />}</div>
-          )}
         </>
+      )}
+      {/* Without the HUD too */}
+      {(panel === 'stats' || (panel === 'help' && hud === 'full')) && (
+        <div data-replay-panel className="absolute inset-x-3 top-[88px] bottom-[130px] flex items-center justify-center">{panel === 'stats' ? <StatsPanel onClose={close} /> : <HelpPanel onClose={close} />}</div>
       )}
     </div>
   )

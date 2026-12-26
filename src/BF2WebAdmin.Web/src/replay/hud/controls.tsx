@@ -68,7 +68,7 @@ const cameraOf = (mode: CameraMode) => cameras.find((c) => c.mode === mode)
 
 export function Controls({
   panel,
-  setPanel,
+  onPanel: toggle,
   onShare,
   onScreenshot,
   onClip,
@@ -78,7 +78,8 @@ export function Controls({
   onMenu,
 }: {
   panel: Panel
-  setPanel: (panel: Panel) => void
+  /** Opens a panel, or closes it when it is open */
+  onPanel: (panel: Panel) => void
   onShare: () => void
   onScreenshot: () => void
   onClip: () => void
@@ -91,7 +92,6 @@ export function Controls({
   const scene = useScene()
   const { clock } = scene
   const s = useHudState((x) => ({ playing: x.playing, speed: x.speed, camera: x.camera, loop: !!x.loop, loopStart: x.loopStart !== null }))
-  const toggle = (name: Panel) => setPanel(panel === name ? null : name)
   const setCamera = (mode: CameraMode) => scene.setCamera(mode, scene.playerId < 0 ? scene.observedId : scene.playerId)
   const other = MAIN_CAMERAS.includes(s.camera) ? undefined : cameraOf(s.camera)
   const loopLabel = s.loop ? 'Clear the A-B loop' : s.loopStart ? 'Set the loop end here' : 'Set the loop start here'
@@ -176,7 +176,7 @@ export function Controls({
 
         <div className="flex items-center justify-end gap-0.5">
           <Btn label="TV missiles, hit and miss (M)" onClick={() => toggle('missiles')} pressed={panel === 'missiles'}><Crosshair /><span className="max-xl:hidden">Missiles</span></Btn>
-          <Btn label="Statistics (J)" onClick={() => toggle('stats')} pressed={panel === 'stats'}><BarChart3 /><span className="max-xl:hidden">Stats</span></Btn>
+          <Btn label="Scoreboard and statistics (Tab)" onClick={() => toggle('stats')} pressed={panel === 'stats'}><BarChart3 /><span className="max-xl:hidden">Stats</span></Btn>
           <Btn label="What the view shows" onClick={() => toggle('view')} pressed={panel === 'view'}><Settings2 /></Btn>
           <DropdownMenu onOpenChange={onMenu}>
             <DropdownMenuTrigger className="replay-btn" aria-label="More" title="More: kills, loop, link, picture, keys"><Ellipsis /></DropdownMenuTrigger>

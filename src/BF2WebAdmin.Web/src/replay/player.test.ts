@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Quaternion, Vector3 } from 'three'
+import { makeFrame, type OrbitInput, Rigs } from './cameras.ts'
 import { PlaybackClock } from './clock.ts'
 import { launchPriority, planShots, shotAt } from './director.ts'
 import { type HullMesh, hullDistance, hullMesh, measureHulls } from './hull.ts'
@@ -437,4 +438,30 @@ test('the dead are where they went down: with their wreck as it falls, then wher
   const at = world.playerPose(victim, tick + 3, dead)!
   assert.ok(at.since !== undefined && at.since <= tick)
   assert.ok(at.vehicle && dead.position.distanceTo(alive.position) < 30)
+})
+
+test('a TV launch goes from the launcher to the missile, although the server has the camera in the seat for a moment', () => {
+  for (const bot of [false, true]) {
+    const replay = createMockReplay()
+    const match = buildMatch(replay)
+    const launch = match.launches.find((l) => l.kind === 'tv' && l.track && l.track.ticks.length > 40)!
+    const track = launch.track!
+    const from = track.ticks[0]
+    const aim = replay.aims.find((x) => x.player === track.owner)!
+    const put = (tick: number, position: number[]) => {
+      const i = aim.ticks.indexOf(tick)
+      aim.relative[i] = 1
+      aim.camPos.set(position, i * 3)
+    }
+    // A bot's camera goes back to the launcher, a player's is on the missile
+    if (bot) for (let t = from; t <= track.ticks[track.ticks.length - 1]; t++) put(t, [1.29, -0.27, 1.16])
+    for (const t of [from + 2, from + 3]) put(t, [0, 0.57, 3.03])
+    const rigs = new Rigs()
+    const c = { world: new ReplayWorld(replay, match), dt: 1 / 60, jumped: false, width: 1600, height: 900, fov: 63, seaLevel: 0, heightAt: () => -100, blockedAt: () => Infinity, killerOf: () => null, user: { yaw: 0, pitch: 0, zoom: 1 } as OrbitInput }
+    for (let tick = from - 4; tick < from + 20; tick += 0.5) {
+      const frame = makeFrame()
+      assert.ok(rigs.pov(track.owner, { ...c, tick }, frame))
+      assert.equal(frame.label, tick < from ? 'TV launcher' : bot ? 'TV missile (inferred)' : 'TV missile', `${bot ? 'bot' : 'player'}, tick ${tick - from}`)
+    }
+  }
 })

@@ -125,7 +125,7 @@ steers it, less with the distance for a camera near it.
 The **TV cursor is not in a recording**. The server gets the gunner's aim as an event which the admin channel does not
 send, so the player estimates it from how fast the missile turns (`ReplayScene.tvCursor`): a missile turns in proportion
 to how far the cursor is from the middle, up to its limit. A cursor further out than that looks the same as one at the
-limit, and there is none before the launch.
+limit, and before the launch it is shown in the middle.
 
 `H` hides everything that is not the game's picture, plates and trails too; `H` or `Esc` brings it back.
 

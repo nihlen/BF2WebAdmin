@@ -418,7 +418,8 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
             {settings.crewPanels && !gameHud && <div className="replay-tall max-sm:hidden"><CrewPanel index={1} /></div>}
           </div>
 
-          <div ref={controls} className={cn('transition-[opacity,margin] duration-300', away && 'pointer-events-none opacity-0 [&_*]:!pointer-events-none')}>
+          {/* Positioned, or the game's HUD is painted over it */}
+          <div ref={controls} className={cn('relative transition-[opacity,margin] duration-300', away && 'pointer-events-none opacity-0 [&_*]:!pointer-events-none')}>
             <Controls
               panel={panel}
               setPanel={setPanel}

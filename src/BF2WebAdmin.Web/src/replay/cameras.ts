@@ -16,11 +16,11 @@ import {
   seatCamera,
   TV_AIM_CAMERA,
   VIEW_MODES,
-} from '@/viewer/cameras'
-import { forwardOf } from '@/viewer/coords'
-import { type Launch, launchKeyTick } from './match'
-import { type ProjectileTrack, TICK_RATE } from './types'
-import { type PlayerSample, type Pose, makePose, type ReplayWorld } from './world'
+} from '../viewer/cameras.ts'
+import { forwardOf } from '../viewer/coords.ts'
+import { type Launch, launchKeyTick } from './match.ts'
+import { type ProjectileTrack, TICK_RATE } from './types.ts'
+import { type PlayerSample, type Pose, makePose, type ReplayWorld } from './world.ts'
 
 // Every camera of the player. A rig works out one frame's pose from the replay at a tick; CameraDirector (scene.ts) blends
 // between them. The player's own view is the live viewer's: the game's cameras rebuilt from the recorded camera object.
@@ -163,6 +163,8 @@ export class OrbitInput {
 const SOLDIER_CAMERA: CameraTemplate = { ...seatCamera('', 0), chaseDistance: 4 }
 /** After a jump the chase camera has swung for this long before (ticks), as if it had played up to there */
 const CHASE_LEAD = 2 * TICK_RATE
+/** This long after a launch a gunner's recorded camera is settled: on the missile, or a bot's back in the launcher */
+const LAUNCH_TICKS = 8
 
 const VERSUS_PITCH = 0.16
 /** Where the versus camera may start: the side of the line between the crews and the height, the first with both in sight */
@@ -215,6 +217,7 @@ export class Rigs {
   private topHeight = 0
   private topValid = false
   private povKey = ''
+  private readonly launches = new WeakMap<ProjectileTrack, { rides: boolean; view: number }>()
   /** How much of its distance a following camera keeps, so that no wall is between it and the helicopter */
   private pull = 1
   private blockedFor = 0
@@ -550,6 +553,22 @@ export class Rigs {
     return true
   }
 
+  /** Whether the camera of a TV missile's gunner rides on it once the launch is over, and in which view */
+  private settled(player: number, track: ProjectileTrack, { world }: RigContext) {
+    let settled = this.launches.get(track)
+    if (!settled) {
+      const last = track.ticks.length - 1
+      const i = Math.min(LAUNCH_TICKS, last)
+      const [camera, missile] = [makePose(), makePose()]
+      const aim = world.aim(player, track.ticks[i], camera, makePose())
+      world.pose(track, i, track.ticks[i], missile)
+      const rides = !!aim?.camera && !aim.relative && camera.position.distanceTo(missile.position) < 8
+      settled = { rides, view: world.playerAt(player, track.ticks[i])?.view ?? 1 }
+      this.launches.set(track, settled)
+    }
+    return settled
+  }
+
   /**
    * The player's own view: the recorded camera object inside, in the nose and trace views, the chase and fly-by views
    * computed from the vehicle as the game's client does, and the TV launcher's and the TV missile's cameras. With
@@ -571,15 +590,25 @@ export class Rigs {
     // Their TV missile's camera: the camera object rides on it. Bot gunners stay in the launcher's camera on the server
     // while the missile flies, although a client switches to it: then the missile's camera is worked out from its flight
     let missile: { pose: Pose; inferred: boolean; track: ProjectileTrack } | null = null
-    if (camera.position.distanceTo(a.position) > 6 || inLauncher) {
+    let view = inside ? 1 : p.view
+    if (gunner || camera.position.distanceTo(a.position) > 6) {
       for (const flight of world.flightsAt(tick)) {
-        if (flight.track.owner !== player || !/tv$/i.test(flight.track.template)) continue
+        const { track } = flight
+        if (track.owner !== player || !/tv$/i.test(track.template)) continue
         const pose = makePose()
-        world.pose(flight.track, flight.i, tick, pose)
-        if (inLauncher || pose.position.distanceTo(camera.position) < 8) missile = { pose, inferred: inLauncher, track: flight.track }
+        world.pose(track, flight.i, tick, pose)
+        if (gunner && tick - track.ticks[0] < LAUNCH_TICKS) {
+          // The server's camera moves between the launcher, the seat and the missile in these ticks: what it settles on
+          const settled = this.settled(player, track, c)
+          missile = { pose, inferred: !settled.rides, track }
+          if (settled.rides) {
+            camera.position.copy(pose.position)
+            camera.quaternion.copy(pose.quaternion)
+          }
+          if (!inside) view = settled.view
+        } else if (inLauncher || (camera.position.distanceTo(a.position) > 6 && pose.position.distanceTo(camera.position) < 8)) missile = { pose, inferred: inLauncher, track }
       }
     }
-    const view = inside ? 1 : p.view
     const key = `${player}:${p.root}:${view}:${missile ? (missile.inferred ? 'inferred' : 'tv') : ''}`
     if (key !== this.povKey || c.jumped) {
       this.povKey = key

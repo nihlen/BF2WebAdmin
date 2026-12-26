@@ -1059,18 +1059,19 @@ export class ReplayScene {
 
   /**
    * Where the TV missile's gunner has the cursor in the picture, as an offset from its centre in shares of the picture's
-   * height (x right, y down); null when it is not a missile's picture. The recording has no cursor: it is worked out from
-   * how hard the missile turns, which the game makes proportional to it up to its 45° a second. Measured in the game:
+   * height (x right, y down); null when it is not a TV picture. Before the launch it is shown in the middle. The recording
+   * has no cursor: it is worked out from how hard the missile turns, which the game makes proportional to it up to its 45° a second. Measured in the game:
    * 0.30°/s a pixel at 720 lines, and a centred cursor lets the missile sink by 1.7°/s
    */
   tvCursor(): { x: number; y: number; estimated: boolean } | null {
-    const track = this.frame.tv ? this.frame.riding : null
-    if (!track) return null
+    if (!this.frame.tv) return null
+    const track = this.frame.riding
+    if (!track) return { x: 0, y: 0, estimated: true }
     const { tick } = this.clock
     const { ticks, rot } = track
     const last = ticks.length - 1
     // Unsteered for its first 6 ticks
-    if (last < 10) return null
+    if (last < 10) return { x: 0, y: 0, estimated: true }
     const rates = (i: number) => {
       const k = Math.min(Math.max(i, 7), last - 2)
       const turn = (axis: number) => {

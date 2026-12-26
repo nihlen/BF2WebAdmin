@@ -204,7 +204,7 @@ export async function arrayTexture(
   options: { grey?: boolean; repeat?: boolean; mipmaps?: boolean; coverage?: number } = {},
 ) {
   const { grey = false, repeat = true, mipmaps = true, coverage } = options
-  const images = await Promise.all(sources.map((s) => pack.image(s.name, { resizeWidth: size[0], resizeHeight: size[1], resizeQuality: 'high' }, s.crop)))
+  const images = await Promise.all(sources.map((s) => pack.image(s.name, {}, s.crop)))
   const gl = renderer.getContext() as WebGL2RenderingContext
   const texture = gl.createTexture()
   const levels = mipmaps ? Math.floor(Math.log2(Math.max(...size))) + 1 : 1
@@ -218,9 +218,10 @@ export async function arrayTexture(
   gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE)
   gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, grey ? gl.R8 : gl.RGBA8, size[0], size[1], images.length)
   images.forEach((image, i) => {
-    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, size[0], size[1], 1, grey ? gl.RED : gl.RGBA, gl.UNSIGNED_BYTE, image)
+    if (image.width === size[0] && image.height === size[1]) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, size[0], size[1], 1, grey ? gl.RED : gl.RGBA, gl.UNSIGNED_BYTE, image)
+    else stretchInto(gl, texture, i, size, image, grey)
     if (coverage !== undefined)
-      coverageLevels(image, coverage).forEach(({ width, height, data }, k) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, k + 1, 0, 0, i, width, height, 1, gl.RGBA, gl.UNSIGNED_BYTE, data))
+      coverageLevels(image, size, coverage).forEach(({ width, height, data }, k) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, k + 1, 0, 0, i, width, height, 1, gl.RGBA, gl.UNSIGNED_BYTE, data))
     image.close()
   })
   const wrap = repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE
@@ -241,15 +242,42 @@ export async function arrayTexture(
 }
 
 /**
+ * A smaller image over the whole layer, stretched by the GPU. Not by createImageBitmap's resize: with premultiplyAlpha
+ * 'none' Firefox (163) gives a resized image its red as its alpha, even one that keeps its size
+ */
+function stretchInto(gl: WebGL2RenderingContext, texture: WebGLTexture, layer: number, size: [number, number], image: ImageBitmap, grey: boolean) {
+  const bound = [gl.TEXTURE_BINDING_2D, gl.READ_FRAMEBUFFER_BINDING, gl.DRAW_FRAMEBUFFER_BINDING].map((p) => gl.getParameter(p) as unknown)
+  const scissor = gl.isEnabled(gl.SCISSOR_TEST)
+  const small = gl.createTexture()
+  const from = gl.createFramebuffer()
+  const to = gl.createFramebuffer()
+  gl.bindTexture(gl.TEXTURE_2D, small)
+  gl.texImage2D(gl.TEXTURE_2D, 0, grey ? gl.R8 : gl.RGBA8, grey ? gl.RED : gl.RGBA, gl.UNSIGNED_BYTE, image)
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from)
+  gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, small, 0)
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to)
+  gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, texture, 0, layer)
+  gl.disable(gl.SCISSOR_TEST)
+  gl.blitFramebuffer(0, 0, image.width, image.height, 0, 0, size[0], size[1], gl.COLOR_BUFFER_BIT, gl.LINEAR)
+  if (scissor) gl.enable(gl.SCISSOR_TEST)
+  gl.bindTexture(gl.TEXTURE_2D, bound[0] as WebGLTexture | null)
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, bound[1] as WebGLFramebuffer | null)
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, bound[2] as WebGLFramebuffer | null)
+  gl.deleteFramebuffer(from)
+  gl.deleteFramebuffer(to)
+  gl.deleteTexture(small)
+}
+
+/**
  * The smaller levels of a texture with holes. Halving averages the holes into the leaves: soon every pixel is under the
  * alpha test, or all are over it. Here the colour is the leaves' alone, and each level's alpha is scaled until as much of
  * it passes the test as of the first
  */
-function coverageLevels(image: ImageBitmap, threshold: number) {
-  const canvas = new OffscreenCanvas(image.width, image.height)
+function coverageLevels(image: ImageBitmap, size: [number, number], threshold: number) {
+  const canvas = new OffscreenCanvas(...size)
   const context = canvas.getContext('2d', { willReadFrequently: true })!
-  context.drawImage(image, 0, 0)
-  let { width, height } = image
+  context.drawImage(image, 0, 0, ...size)
+  let [width, height] = size
   let source: ArrayLike<number> = context.getImageData(0, 0, width, height).data
   const share = (a: ArrayLike<number>, scale: number) => {
     let n = 0

@@ -1,7 +1,8 @@
 import { Quaternion, Vector3 } from 'three'
 import { rotToQuaternion } from '../viewer/coords.ts'
 import { type CrewMember, isAttackHeli, type Match, memberId, playerById, playerKey, roundIndexAt } from './match.ts'
-import { MAX_GAP, presentAt, samplePosition, sampleRotation, sampleVelocity } from './track.ts'
+import { wreckEnd } from './settle.ts'
+import { indexAt, MAX_GAP, presentAt, samplePosition, sampleRotation, sampleVelocity } from './track.ts'
 import type { AimTrack, PlayerTrack, ProjectileTrack, Replay, VehicleTrack } from './types.ts'
 
 // The state of everything at a tick, interpolated, in the scene's coordinates. Reads the replay only.
@@ -98,10 +99,38 @@ export class ReplayWorld {
     return null
   }
 
-  /** The player's own place: their vehicle when seated, else the soldier */
-  playerPose(id: number, tick: number, out: Pose) {
+  /** Where a dead player went down: their helicopter's wreck as it falls and where it was last, or where they stood */
+  private fallen(p: PlayerSample, tick: number, out: Pose) {
+    const { track } = p
+    let i = p.i
+    while (i >= 0 && track.life[i] === 0) i--
+    if (i < 0) return null
+    const at = track.ticks[i]
+    const vehicle = track.flags[i] & 1 ? this.vehicleAt(track.root[i], at) : null
+    if (!vehicle) {
+      if (!this.ownPose(track, i, out)) return null
+      return { player: p, vehicle: null, i, since: at }
+    }
+    // It breaks up a tick or two before or after they die
+    const last = wreckEnd(vehicle.track, vehicle.i)
+    const shown = Math.min(tick, vehicle.track.ticks[last])
+    const k = Math.min(Math.max(indexAt(vehicle.track.ticks, shown), 0), last)
+    this.pose(vehicle.track, k, shown, out)
+    return { player: p, vehicle: vehicle.track, i: k, since: at }
+  }
+
+  /** A soldier's own place; false without one */
+  private ownPose(track: PlayerTrack, i: number, out: Pose) {
+    if (!track.pos[i * 3] && !track.pos[i * 3 + 1] && !track.pos[i * 3 + 2]) return false
+    this.pose(track, i, track.ticks[i], out)
+    return true
+  }
+
+  /** The player's own place: their vehicle when seated, else the soldier; the dead's is where they went down, `since` when */
+  playerPose(id: number, tick: number, out: Pose): { player: PlayerSample; vehicle: VehicleTrack | null; i: number; since?: number } | null {
     const p = this.playerAt(id, tick)
     if (!p) return null
+    if (p.life === 0) return this.fallen(p, tick, out)
     if (p.seated) {
       const vehicle = this.vehiclePose(p.root, tick, out)
       if (vehicle) return { player: p, vehicle: vehicle.track, i: vehicle.i }

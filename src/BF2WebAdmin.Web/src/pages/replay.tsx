@@ -14,6 +14,8 @@ import { SceneContext, useHudState, useScene } from '@/replay/hud/context'
 import { cameras, Controls, type Panel } from '@/replay/hud/controls'
 import { CrewPanel } from '@/replay/hud/crew-panel'
 import { Chat, KillFeed, Observed, TvSight } from '@/replay/hud/feed'
+import { GameHud } from '@/replay/hud/game-hud'
+import { gameHudBars, gameHudGap } from '@/replay/hud/game-hud/assets'
 import { Minimap } from '@/replay/hud/minimap'
 import { AnalysisLegend, HelpPanel, MissilePanel, StatsPanel, ViewPanel } from '@/replay/hud/panels'
 import { RoundBanner, Scoreboard } from '@/replay/hud/scoreboard'
@@ -180,10 +182,18 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   const settings = useSettings()
   const [panel, setPanel] = useState<Panel>(null)
   const [hidden, setHidden] = useState(false)
+  const hiddenNow = useRef(false)
+  useEffect(() => {
+    hiddenNow.current = hidden
+    scene.setClean(hidden)
+  }, [scene, hidden])
   const [idle, setIdle] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [clipping, setClipping] = useState(false)
   const recorder = useRef<MediaRecorder | null>(null)
+  // The game's own HUD is in the picture: what would double it makes room
+  const [gameHud, setGameHud] = useState(false)
+  const controls = useRef<HTMLDivElement>(null)
   const { playing, camera, tv, player, launch, still } = useHudState((s) => ({
     playing: s.playing, camera: s.camera, tv: s.tv, player: s.observed?.id ?? -1, launch: s.launch, still: s.playing ? -1 : s.tick,
   }))
@@ -330,13 +340,14 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
           case 'KeyM': setPanel((p) => (p === 'missiles' ? null : 'missiles')); break
           case 'KeyJ': setPanel((p) => (p === 'stats' ? null : 'stats')); break
           case 'KeyX': updateSettings({ xray: !getSettings().xray }); break
-          case 'KeyH': scene.inspectLaunch(); break
-          case 'KeyZ': setHidden((h) => !h); break
+          case 'KeyH': setHidden((h) => !h); break
+          case 'KeyZ': scene.inspectLaunch(); break
           case 'Minus': scene.changeFlySpeed(0.7); break
           case 'Equal': scene.changeFlySpeed(1.4); break
           case 'Enter': toggleFullscreen(); break
           case 'Escape':
             if (document.querySelector('[data-replay-panel]')) setPanel(null)
+            else if (hiddenNow.current) setHidden(false)
             else scene.selectLaunch(null)
             break
           default: return
@@ -360,7 +371,8 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   }, [scene, pickPlayer, toggleFullscreen])
 
   useEffect(() => {
-    scene.canvas.style.filter = tv && settings.tvFilter ? 'grayscale(1) contrast(1.12) brightness(1.08)' : ''
+    // The game's TV effect: black becomes 0.16 and white 0.75
+    scene.canvas.style.filter = tv && settings.tvFilter ? 'grayscale(1) contrast(0.65) brightness(0.91)' : ''
   }, [scene, tv, settings.tvFilter])
 
   const close = () => setPanel(null)
@@ -368,9 +380,10 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   // Name plates and buttons do not take the canvas' drags: only the parts that need the pointer have it
   return (
     <div className={cn('pointer-events-none absolute inset-0 flex flex-col', away && 'cursor-none')} data-observed={player}>
-      {settings.tvSight && <TvSight />}
       {!hidden && (
         <>
+          {settings.gameHud && <GameHud above={controls} onShow={setGameHud} />}
+          {settings.tvSight && !gameHud && <TvSight />}
           <div className="absolute inset-x-0 top-0 flex justify-center">
             <div className="flex flex-col items-center">
               <Scoreboard />
@@ -392,19 +405,20 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
           <div className="absolute top-3 right-3 flex max-w-[46vw] flex-col items-end gap-2 max-[1500px]:top-14 max-sm:top-[74px]">{settings.killFeed && <KillFeed />}</div>
 
           <div className="mt-auto" />
-          <div className="relative flex items-end justify-between gap-3 px-3 pb-2">
+          <div className="relative flex items-end justify-between gap-3 px-3 pb-2" style={gameHud ? { marginBottom: gameHudBars } : undefined}>
             <div className="flex flex-col gap-2">
               {settings.chat && <div className="replay-tall max-sm:mb-14"><Chat /></div>}
               <div className="replay-tall max-sm:hidden"><AnalysisLegend /></div>
-              {settings.crewPanels && <div className="replay-tall max-sm:hidden"><CrewPanel index={0} /></div>}
+              {settings.crewPanels && !gameHud && <div className="replay-tall max-sm:hidden"><CrewPanel index={0} /></div>}
             </div>
-            <div className="absolute bottom-2 left-1/2 -translate-x-1/2">
-              <Observed />
+            {/* Between the game's bars, where nothing of its HUD is */}
+            <div className={gameHud ? 'replay-tall absolute top-full flex items-center max-sm:hidden' : 'absolute bottom-2 left-1/2 -translate-x-1/2'} style={gameHud ? gameHudGap : undefined}>
+              <Observed compact={gameHud} />
             </div>
-            {settings.crewPanels && <div className="replay-tall max-sm:hidden"><CrewPanel index={1} /></div>}
+            {settings.crewPanels && !gameHud && <div className="replay-tall max-sm:hidden"><CrewPanel index={1} /></div>}
           </div>
 
-          <div className={cn('transition-[opacity,margin] duration-300', away && 'pointer-events-none opacity-0 [&_*]:!pointer-events-none')}>
+          <div ref={controls} className={cn('transition-[opacity,margin] duration-300', away && 'pointer-events-none opacity-0 [&_*]:!pointer-events-none')}>
             <Controls
               panel={panel}
               setPanel={setPanel}

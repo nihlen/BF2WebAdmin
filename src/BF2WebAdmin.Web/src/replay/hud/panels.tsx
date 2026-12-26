@@ -267,7 +267,7 @@ export function StatsPanel({ onClose }: { onClose: () => void }) {
 type BooleanSetting = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
 const toggles: { title: string; items: [BooleanSetting, string][] }[] = [
   { title: 'On the helicopters', items: [['plates', 'Names and health'], ['xray', 'Silhouettes through terrain (X)'], ['trails', 'Flight trails'], ['missileTrails', 'TV missile paths'], ['aimLines', 'Aim lines'], ['hitboxes', 'Hitboxes'], ['effects', 'Tracers, smoke and explosions']] },
-  { title: 'On the screen', items: [['crewPanels', 'Crew panels'], ['minimap', 'Minimap'], ['killFeed', 'Kill feed'], ['chat', 'Chat'], ['range', 'Distance and TV flight time'], ['tvSight', 'TV sight'], ['tvFilter', 'Black and white TV picture'], ['autoHide', 'Hide the controls while it plays']] },
+  { title: 'On the screen', items: [['crewPanels', 'Crew panels'], ['minimap', 'Minimap'], ['killFeed', 'Kill feed'], ['chat', 'Chat'], ['range', 'Distance and TV flight time'], ['gameHud', 'Battlefield 2 HUD in first person'], ['tvSight', 'TV sight'], ['tvFilter', 'Black and white TV picture'], ['autoHide', 'Hide the controls while it plays']] },
   { title: 'Playback', items: [['skipDead', 'Skip the time between rounds'], ['autoSlow', 'Slow motion on kills']] },
 ]
 
@@ -318,7 +318,7 @@ const keys: { title: string; rows: [string, string][] }[] = [
     title: 'Free camera',
     rows: [['W A S D', 'Fly where you look'], ['Q E', 'Down or up'], ['Shift, Alt', 'Faster, slower'], ['Wheel, − +', 'Flight speed'], ['Drag', 'Look around']],
   },
-  { title: 'Screen', rows: [['M', 'TV missiles'], ['H', "The selected missile's hit"], ['J', 'Statistics'], ['X', 'Silhouettes through terrain'], ['Z', 'Hide everything but the picture'], ['Enter', 'Full screen'], ['Esc', 'Close, or clear the missile'], ['?', 'These keys']] },
+  { title: 'Screen', rows: [['M', 'TV missiles'], ['H', 'Hide everything: only the game'], ['J', 'Statistics'], ['X', 'Silhouettes through terrain'], ['Z', "The selected missile's hit"], ['Enter', 'Full screen'], ['Esc', 'Close, or clear the missile'], ['?', 'These keys']] },
 ]
 
 export function HelpPanel({ onClose }: { onClose: () => void }) {

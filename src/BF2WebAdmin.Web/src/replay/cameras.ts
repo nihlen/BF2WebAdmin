@@ -16,7 +16,7 @@ import {
 } from '@/viewer/cameras'
 import { forwardOf } from '@/viewer/coords'
 import { type Launch, launchKeyTick } from './match'
-import type { ProjectileTrack } from './types'
+import { type ProjectileTrack, TICK_RATE } from './types'
 import { type PlayerSample, type Pose, makePose, type ReplayWorld } from './world'
 
 // Every camera of the player. A rig works out one frame's pose from the replay at a tick; CameraDirector (scene.ts) blends
@@ -94,6 +94,11 @@ export class OrbitInput {
     this.yaw = 0
     this.pitch = 0
     this.zoom = 1
+  }
+
+  /** Whether the view is being dragged */
+  get looking() {
+    return this.dragging && this.enabled
   }
 
   private down = (e: PointerEvent) => {
@@ -261,6 +266,23 @@ export class Rigs {
     lookAt(out.position, w, out.quaternion)
     out.fov = c.fov
     out.label = 'Chase'
+    return true
+  }
+
+  /**
+   * A dead player's camera, as the game's: outside, around the helicopter they were shot down in as it falls and where it
+   * ended, until they spawn. Null for the living
+   */
+  down(player: number, c: RigContext, out: Frame) {
+    const at = c.world.playerPose(player, c.tick, a)
+    if (at?.since === undefined) return false
+    const before = c.world.playerPose(player, at.since, b)
+    forwardOf((before ? b : a).quaternion, v)
+    // A slow turn around it. Not after its heading: a wreck tumbles
+    const yaw = yawOf(v) + 0.5 + ((c.tick - at.since) / TICK_RATE) * 0.12
+    this.around(a.position, at.vehicle ? 24 : 8, 0.3, yaw, c, out)
+    this.pullIn(a.position, c, out.position)
+    out.label = 'Shot down'
     return true
   }
 

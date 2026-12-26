@@ -25,6 +25,8 @@ export type Settings = {
   /** Black and white TV pictures */
   tvFilter: boolean
   tvSight: boolean
+  /** The game's own HUD in the pilot's, the gunner's and the TV picture */
+  gameHud: boolean
   /** The controls go when the mouse rests while it plays */
   autoHide: boolean
   skipDead: boolean
@@ -49,6 +51,7 @@ const defaults: Settings = {
   range: true,
   tvFilter: true,
   tvSight: true,
+  gameHud: true,
   autoHide: true,
   skipDead: true,
   autoSlow: false,
@@ -63,6 +66,9 @@ function load(): Settings {
     return defaults
   }
 }
+
+/** Only the game's own picture: nothing drawn on it or in it that the game has not */
+export const withoutOverlays = (settings: Settings): Settings => ({ ...settings, plates: false, xray: false, trails: false, missileTrails: false, aimLines: false, hitboxes: false })
 
 let current = load()
 const listeners = new Set<() => void>()

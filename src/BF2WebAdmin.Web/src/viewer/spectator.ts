@@ -59,6 +59,11 @@ export class SpectatorControls {
     return this.dragging
   }
 
+  /** Whether the camera is being dragged or flown */
+  get moving() {
+    return this.enabled && (this.dragging || this.velocity.lengthSq() > 1)
+  }
+
   setKey(code: string, down: boolean) {
     if (down) this.keys.add(code)
     else this.keys.delete(code)

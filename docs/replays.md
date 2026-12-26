@@ -95,6 +95,34 @@ Signed in like the rest of `/api`.
 | `GET /api/servers/{serverId}/recording` | `{ state: 'idle' \| 'armed' \| 'recording', replayId, startedAt, trigger, autoRecord }` |
 | `POST /api/servers/{serverId}/recording` | body `{ action: 'start' \| 'stop' \| 'mark', label? }`, answers the state |
 
+## What the player makes of it
+
+The player corrects two things when it opens a file (`src/replay/settle.ts`); the file keeps what the server had:
+
+- A TV missile's flight ends where it exploded. The server keeps the missile standing there for about half a second (15
+  ticks), and the hit's event comes when it goes; the player cuts that and moves the hit to the explosion.
+- A seat's camera that moves less than 3 cm in its vehicle stands still. The recorded place is rounded in the world and
+  not in the helicopter, so the cockpit and the crew shook around a camera that was itself smooth.
+
+Whoever is watched and shot down is followed from outside: their wreck as it falls, and the place where it went down,
+until they spawn again. A TV missile's explosion whitens the picture (`src/replay/flash.ts`): fully for the gunner who
+steers it, less with the distance for a camera near it.
+
+The **TV cursor is not in a recording**. The server gets the gunner's aim as an event which the admin channel does not
+send, so the player estimates it from how fast the missile turns (`ReplayScene.tvCursor`): a missile turns in proportion
+to how far the cursor is from the middle, up to its limit. A cursor further out than that looks the same as one at the
+limit, and there is none before the launch.
+
+`H` hides everything that is not the game's picture, plates and trails too; `H` or `Esc` brings it back.
+
+In a player's own picture (pilot, gunner, TV launcher and TV missile) the player draws the game's own HUD
+(`src/replay/hud/game-hud`, setting "Battlefield 2 HUD in first person") from files `tools/arena-hud` makes, under
+`arena/hud/`. Heading, climb, height, bank, the hover mark, the seats, the vehicle's health and where the gunner looks are
+recorded. Not recorded, and worked out: torque (an estimate from climb and tilt), ammunition and reloads (counted from the
+recorded shots since the helicopter was new or the round began), and the soldier's health (full while they live). The
+speed is in real km/h, where the game shows ten times the metres a second. The game's minimap and tickets are left out:
+the player has its own.
+
 ## The arena assets
 
 The player's own maps and models are under `${viewerAssets()}/arena/`, beside the live viewer's (`maps/`, `models/`), which

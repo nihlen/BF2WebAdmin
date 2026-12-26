@@ -8,11 +8,12 @@ import { type HullMesh, hullDistance, hullMesh, measureHulls } from './hull.ts'
 import { buildMatch, isAttackHeli, launchKeyTick, type Match, passedNear, roundIndexAt, scoreAt, summaryCrews } from './match.ts'
 import { createMockReplay } from './mock.ts'
 import { launchText, plainText } from './format-text.ts'
+import { settleFlights, settleReplay, steadyCamera } from './settle.ts'
 import { computeStats } from './stats.ts'
 import { indexAt, presentAt, samplePosition, sampleRotation, sampleVelocity } from './track.ts'
 import type { PlayerTrack, Replay } from './types.ts'
 import { readUrlState, writeUrlState } from './url-state.ts'
-import { ReplayWorld } from './world.ts'
+import { makePose, ReplayWorld } from './world.ts'
 
 const replay = createMockReplay()
 const match = buildMatch(replay)
@@ -377,4 +378,63 @@ test('the clock says that a loop is over at any speed', () => {
     }
     assert.equal(frames, Math.ceil((300.4 / 30 / speed) * 60 - 1e-9))
   }
+})
+
+test('a missile ends where it exploded, not after the half second the server keeps it there', () => {
+  const replay = createMockReplay()
+  const track = replay.projectiles.find((p) => p.template.toLowerCase().endsWith('tv'))!
+  const last = track.ticks.length - 1
+  const end = track.ticks[last]
+  const hold = <T extends Int32Array | Float32Array>(a: T, width: number, value: (i: number, c: number) => number) => {
+    const out = new (a.constructor as new (n: number) => T)(a.length + 15 * width)
+    out.set(a)
+    for (let i = 0; i < 15; i++) for (let c = 0; c < width; c++) out[a.length + i * width + c] = value(i, c)
+    return out
+  }
+  const kept = {
+    ...track, ticks: hold(track.ticks, 1, (i) => end + i + 1), pos: hold(track.pos, 3, (_, c) => track.pos[last * 3 + c]), rot: hold(track.rot, 3, (_, c) => track.rot[last * 3 + c]),
+  }
+  const recorded = {
+    ...replay, projectiles: replay.projectiles.map((p) => (p === track ? kept : p)),
+    events: replay.events.map((e) => (e.k === 'impact' && e.id === track.id && e.t >= track.ticks[0] && e.t <= end + 15 ? { ...e, t: end + 16 } : e)),
+  }
+  const settled = settleReplay(recorded)
+  const flight = settled.projectiles.find((p) => p.id === track.id && p.ticks[0] === track.ticks[0])!
+  assert.equal(flight.ticks.at(-1), end)
+  assert.ok(settled.events.some((e) => e.k === 'impact' && e.id === track.id && e.t === end))
+  assert.ok(settled.events.every((e, i, all) => !i || all[i - 1].t <= e.t))
+  // A replay whose missiles end at once stays as it is
+  assert.equal(settleFlights(settled), settled)
+})
+
+test("a seat's camera stands still in its helicopter, and a move is kept", () => {
+  const n = 40
+  const camPos = new Float32Array(n * 3)
+  for (let i = 0; i < n; i++) camPos.set(i < 30 ? [0, 0.825 + (i % 2) * 0.005, 2.22] : [1.29, -0.27, 1.16], i * 3)
+  const track = {
+    player: 1, ticks: Int32Array.from({ length: n }, (_, i) => i), relative: new Uint8Array(n).fill(1), flags: new Uint8Array(n).fill(1), camPos,
+    camRot: new Float32Array(n * 3), weaponPos: new Float32Array(n * 3), weaponRot: new Float32Array(n * 3),
+  }
+  const out = steadyCamera(track).camPos
+  for (let i = 1; i < 30; i++) assert.equal(out[i * 3 + 1], out[1])
+  assert.ok(Math.abs(out[1] - 0.8275) < 1e-4)
+  assert.ok(Math.abs(out[30 * 3] - 1.29) < 1e-5)
+  // In the world a player's camera moves: not touched
+  assert.deepEqual(steadyCamera({ ...track, relative: new Uint8Array(n) }).camPos, camPos)
+})
+
+test('the dead are where they went down: with their wreck as it falls, then where it was last', () => {
+  const replay = createMockReplay()
+  const match = buildMatch(replay)
+  const world = new ReplayWorld(replay, match)
+  const kill = match.kills.find((k) => k.enemy)!
+  const victim = kill.victims[0]
+  const alive = makePose()
+  const dead = makePose()
+  assert.equal(world.playerPose(victim, kill.t - 2, alive)!.since, undefined)
+  let tick = kill.t
+  while (world.playerAt(victim, tick)!.life !== 0) tick++
+  const at = world.playerPose(victim, tick + 3, dead)!
+  assert.ok(at.since !== undefined && at.since <= tick)
+  assert.ok(at.vehicle && dead.position.distanceTo(alive.position) < 30)
 })

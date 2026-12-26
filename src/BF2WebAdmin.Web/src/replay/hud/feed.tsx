@@ -47,8 +47,8 @@ export function Chat() {
   )
 }
 
-/** Who the picture is about, and how they fly */
-export function Observed() {
+/** Who the picture is about, and how they fly; compact: only who, beside the game's own instruments */
+export function Observed({ compact }: { compact?: boolean }) {
   const o = useHudState((s) => s.observed)
   const team = useHudState((s) => (s.observed && s.observed.crew !== null ? s.crews?.[s.observed.crew].team : 0) ?? 0)
   const range = useHudState((s) => s.range)
@@ -64,10 +64,14 @@ export function Observed() {
           {o.ping > 0 && `, ping ${o.ping}, lag ${o.lag} ms`}
         </span>
       </span>
-      <Reading value={o.speed} unit="km/h" />
-      <Reading value={o.altitude} unit="m high" />
-      <Reading value={o.heading} unit={`° ${compass(o.heading)}`} />
-      {range && showRange && <Reading value={range.distance} unit={range.seconds === null ? 'm, out of reach' : `m, TV ${range.seconds.toFixed(1)} s`} wide />}
+      {!compact && (
+        <>
+          <Reading value={o.speed} unit="km/h" />
+          <Reading value={o.altitude} unit="m high" />
+          <Reading value={o.heading} unit={`° ${compass(o.heading)}`} />
+        </>
+      )}
+      {!compact && range && showRange && <Reading value={range.distance} unit={range.seconds === null ? 'm, out of reach' : `m, TV ${range.seconds.toFixed(1)} s`} wide />}
     </div>
   )
 }

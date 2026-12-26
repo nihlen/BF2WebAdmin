@@ -28,12 +28,14 @@ import { PARTS_COLOR, teamColor, TESTED_COLOR } from './colors'
 import { planShots, type Shot, shotAt } from './director'
 import { Effects } from './effects'
 import { type HeliModel, loadModels, type Models } from './helis'
+import { Flash } from './flash'
 import { plainText } from './format-text'
 import { type HullMesh, hullMesh, measureHulls } from './hull'
 import { type HudCrew, type HudObserved, HudStore, initialHud } from './hud-store'
 import { buildMatch, crewIndexOf, damageTaken, isAttackHeli, type Launch, launchKeyTick, type Match, roundIndexAt, scoreAt, shortName, TV_RELOAD_TICKS } from './match'
 import { Ribbon, setRibbonResolution } from './ribbon'
-import type { Settings } from './settings'
+import { type Settings, withoutOverlays } from './settings'
+import { settleReplay } from './settle'
 import { type Replay, TICK_RATE, type VehicleTrack } from './types'
 import { makePose, ReplayWorld } from './world'
 
@@ -49,6 +51,9 @@ const BLEND_MS = 750
 const BLEND_DISTANCE = 260
 /** A TV missile flies 120 ticks, then it is gone */
 const TV_LIFE_SECONDS = 4
+
+/** The cameras on a player: their helicopter's wreck while they are dead */
+const FOLLOWING: CameraMode[] = ['pov', 'cockpit', 'chase', 'orbit', 'flyby']
 
 export type LoadProgress = { map: number; models: number }
 
@@ -101,13 +106,17 @@ export class ReplayScene {
   private arena: Arena | null = null
   private models: Models | null = null
   private effects: Effects | null = null
+  private flash: Flash | null = null
   private hitboxes: HitboxSet = new Map()
   private analysis: MissileAnalysis | null = null
   private readonly vehicles = new Map<VehicleTrack, VehicleView>()
   private readonly soldiers = new Map<number, Mesh>()
   private readonly missileTrails = new Map<number, Ribbon>()
   private readonly soldierGeometry = new CapsuleGeometry(0.35, 1.1, 4, 10)
+  /** What the viewer set, and what is drawn of it: without the overlays while `clean` */
+  private preferences: Settings
   private settings: Settings
+  private clean = false
 
   private mode: CameraMode = 'auto'
   private player = -1
@@ -132,8 +141,10 @@ export class ReplayScene {
   private impactTurn = 0
 
   constructor(container: HTMLElement, replay: Replay, settings: Settings) {
+    replay = settleReplay(replay)
     this.container = container
     this.replay = replay
+    this.preferences = settings
     this.settings = settings
     this.match = buildMatch(replay)
     this.world = new ReplayWorld(replay, this.match)
@@ -214,6 +225,8 @@ export class ReplayScene {
     this.effects = new Effects(this.scene, this.models)
     this.effects.setTerrain((x, z) => this.heightAt(x, z), this.arena.seaLevel)
     this.effects.setTracks(this.replay)
+    this.flash = new Flash(this.match.launches)
+    this.scene.add(this.flash.mesh)
     if (!this.scene.environment) this.addEnvironment()
     if (this.launch) this.selectLaunch(this.launch.index)
     this.lastTick = this.clock.tick
@@ -267,8 +280,9 @@ export class ReplayScene {
   // Commands
 
   applySettings(settings: Settings) {
-    const quality = this.settings.quality !== settings.quality
-    this.settings = settings
+    const quality = this.preferences.quality !== settings.quality
+    this.preferences = settings
+    this.settings = this.clean ? withoutOverlays(settings) : settings
     this.clock.skipDead = settings.skipDead
     this.clock.autoSlow = settings.autoSlow
     this.orbit.sensitivity = settings.sensitivity
@@ -277,6 +291,12 @@ export class ReplayScene {
     this.renderer.setPixelRatio(this.pixelRatio)
     this.slowFrames = 0
     this.lastHud = 0
+  }
+
+  /** Only the game's picture: no name plates, silhouettes, trails or other marks in it */
+  setClean(clean: boolean) {
+    this.clean = clean
+    this.applySettings(this.preferences)
   }
 
   get cameraMode() {
@@ -300,7 +320,7 @@ export class ReplayScene {
 
   /** Picks a player: the auto-director and the cameras without a subject go to the chase camera on them */
   setPlayer(player: number) {
-    const keeps = (['pov', 'cockpit', 'chase', 'orbit', 'flyby'] as CameraMode[]).includes(this.mode)
+    const keeps = FOLLOWING.includes(this.mode)
     this.setCamera(keeps ? this.mode : 'pov', player)
   }
 
@@ -456,6 +476,11 @@ export class ReplayScene {
     return this.frameTimes.length ? this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length : 0
   }
 
+  /** The camera of the last frame, for what is drawn over a player's own picture (hud/game-hud) */
+  get view(): Readonly<Frame> {
+    return this.frame
+  }
+
   // -------------------------------------------------------------------------------------------------------------------
   // Frame
 
@@ -501,13 +526,19 @@ export class ReplayScene {
     this.updateSoldiers(tick)
     this.updateMissileTrails(tick)
     this.analysis?.update(tick)
+    if (this.analysis) this.analysis.group.visible = !this.clean
     if (this.effects) {
       // The motor's glow and the explosion hide the hit they come from: a selected missile is drawn by its analysis
-      this.effects.group.visible = this.settings.effects && !this.analysis
+      this.effects.group.visible = this.settings.effects && (!this.analysis || this.clean)
       this.effects.setHidden(this.frame.riding)
       if (this.effects.group.visible) this.effects.update(tick, this.camera)
     }
+    // Its own gunner's picture, or the missile's
+    const own = ['pov', 'cockpit', 'tv'].includes(this.shownMode)
+    if (this.settings.effects && !(this.analysis && !this.clean)) this.flash?.update(tick, this.camera.position, own ? this.observedId : -1)
+    else if (this.flash) this.flash.mesh.visible = false
     this.arena?.update(this.camera, dtMs / 1000)
+    this.hideCursor()
     this.render()
     this.updatePlates(tick)
     for (const listener of this.onFrame) listener(tick)
@@ -516,6 +547,16 @@ export class ReplayScene {
       this.publish(tick)
     }
   }
+
+  /** The mouse pointer is in the way while the camera is flown or turned */
+  private hideCursor() {
+    const moving = this.spectator.moving || this.orbit.looking
+    if (moving === this.cursorHidden) return
+    this.cursorHidden = moving
+    this.renderer.domElement.style.cursor = moving ? 'none' : ''
+  }
+
+  private cursorHidden = false
 
   private render() {
     this.renderer.render(this.scene, this.camera)
@@ -540,10 +581,10 @@ export class ReplayScene {
   }
 
   private rig(mode: CameraMode, player: number, launch: Launch | null, c: RigContext, out: Frame): boolean {
+    if (FOLLOWING.includes(mode) && this.rigs.down(player, c, out)) return true
     switch (mode) {
       case 'pov':
       case 'cockpit':
-        // The dead have no camera: watch where they went down from outside
         return this.rigs.pov(player, c, out, mode === 'cockpit') !== null || this.rigs.chase(player, c, out) || this.rigs.versus(c, out)
       case 'chase':
         return this.rigs.chase(player, c, out) || this.rigs.versus(c, out)
@@ -652,7 +693,7 @@ export class ReplayScene {
       object.position.copy(_pose.position)
       object.quaternion.copy(_pose.quaternion)
       const own = inside?.root === track.id
-      const drawnByAnalysis = this.analysis?.hides(track.id, tick) ?? false
+      const drawnByAnalysis = !this.clean && (this.analysis?.hides(track.id, tick) ?? false)
       object.visible = !drawnByAnalysis
       if (view.heli) {
         const health = track.health[i]
@@ -1000,6 +1041,37 @@ export class ReplayScene {
     return (last + (distance - profile[last]) / speed) / TICK_RATE
   }
 
+  /**
+   * Where the TV missile's gunner has the cursor in the picture, as an offset from its centre in shares of the picture's
+   * height (x right, y down); null when it is not a missile's picture. The recording has no cursor: it is worked out from
+   * how hard the missile turns, which the game makes proportional to it up to its 45° a second. Measured in the game:
+   * 0.30°/s a pixel at 720 lines, and a centred cursor lets the missile sink by 1.7°/s
+   */
+  tvCursor(): { x: number; y: number; estimated: boolean } | null {
+    const track = this.frame.tv ? this.frame.riding : null
+    if (!track) return null
+    const { tick } = this.clock
+    const { ticks, rot } = track
+    const last = ticks.length - 1
+    // Unsteered for its first 6 ticks
+    if (last < 10) return null
+    const rates = (i: number) => {
+      const k = Math.min(Math.max(i, 7), last - 2)
+      const turn = (axis: number) => {
+        const d = rot[(k + 2) * 3 + axis] - rot[(k - 2) * 3 + axis]
+        return ((((d + 540) % 360) - 180) * TICK_RATE) / (ticks[k + 2] - ticks[k - 2])
+      }
+      return [turn(0) * Math.cos((rot[k * 3 + 1] * Math.PI) / 180), turn(1)] as const
+    }
+    const at = tick - ticks[0]
+    const i = Math.floor(at)
+    const [one, two] = [rates(i), rates(i + 1)]
+    const mix = (axis: 0 | 1) => one[axis] + (two[axis] - one[axis]) * (at - i)
+    const share = (rate: number) => Math.min(Math.max(rate / 216, -0.21), 0.21)
+    const in_ = Math.min(Math.max((at - 4) / 4, 0), 1)
+    return { x: share(mix(0)) * in_, y: share(mix(1) - 1.7) * in_, estimated: true }
+  }
+
   private profile: number[] | null = null
 
   private flightProfile() {
@@ -1042,6 +1114,7 @@ export class ReplayScene {
     this.soldierGeometry.dispose()
     for (const trail of this.missileTrails.values()) trail.dispose()
     this.effects?.dispose()
+    this.flash?.dispose()
     this.arena?.dispose()
     this.models?.dispose()
     this.scene.environment?.dispose()

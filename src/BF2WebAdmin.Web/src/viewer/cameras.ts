@@ -94,12 +94,15 @@ export function isHelicopter(template: string) {
   return template.toLowerCase() in SEAT_CAMERAS
 }
 
-/** The vertical field of view in degrees for a viewport: BF2 keeps it from 4:3 to 16:9 (RenderView::setAdjustedFov) */
+/**
+ * The vertical field of view in degrees for a viewport: BF2 keeps it from 4:3 to 16:9 (RenderView::setAdjustedFov). It
+ * grows with the height of a taller one, without an end: on an upright phone it would turn the picture over
+ */
 export function adjustedFovDegrees(fov: number, width: number, height: number) {
   const aspect = height / Math.max(width, 1)
   let radians = fov
   if (aspect <= 0.5625) radians = fov * aspect * 1.7777778
-  else if (aspect >= 0.8) radians = fov * aspect * 1.3333334
+  else if (aspect >= 0.8) radians = Math.min(fov * aspect * 1.3333334, 1.5)
   return (radians * 180) / Math.PI
 }
 

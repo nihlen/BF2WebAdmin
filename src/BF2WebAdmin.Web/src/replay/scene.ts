@@ -55,6 +55,10 @@ const BLEND_DISTANCE = 260
 const TV_LIFE_SECONDS = 4
 
 /** The cameras on a player: their helicopter's wreck while they are dead */
+/** The cameras that need a missile */
+const ON_MISSILE: CameraMode[] = ['missile', 'tv', 'impact']
+/** A flight lasts a second or two: a picked missile plays this slowly, until another speed is chosen */
+const MISSILE_SPEED = 0.25
 const FOLLOWING: CameraMode[] = ['pov', 'cockpit', 'chase', 'orbit', 'flyby']
 
 export type LoadProgress = { map: number; models: number }
@@ -358,12 +362,28 @@ export class ReplayScene {
     return this.player
   }
 
-  /** Shows a missile's analysis (null clears it) */
+  /** The speed and the view from before a missile was picked, to go back to */
+  private beforeLaunch: { speed: number; mode: CameraMode; player: number } | null = null
+  /** The speed of picked missiles: a slow one chosen while looking at them stays for the next */
+  private missileSpeed = MISSILE_SPEED
+
+  /** Shows a missile's analysis and slows the playback down for it; null goes back to the view and the speed before */
   selectLaunch(index: number | null) {
     this.analysis?.dispose()
     this.analysis = null
     this.launch = index === null ? null : (this.match.launches[index] ?? null)
     this.clock.stopAt = null
+    const { beforeLaunch: before, clock } = this
+    if (this.launch && !before) {
+      this.beforeLaunch = { speed: clock.normalSpeed, mode: this.mode, player: this.player }
+      clock.setSpeed(this.missileSpeed)
+    } else if (!this.launch && before) {
+      this.beforeLaunch = null
+      if (clock.normalSpeed < 1) this.missileSpeed = clock.normalSpeed
+      clock.setSpeed(before.speed)
+      // A camera picked since stays
+      if (ON_MISSILE.includes(this.mode)) this.setCamera(before.mode === 'impact' ? 'follow' : before.mode, before.player)
+    }
     if (this.launch && this.models) {
       this.analysis = new MissileAnalysis(this.launch, this.world, this.models, this.hitboxes)
       this.scene.add(this.analysis.group)
@@ -376,7 +396,7 @@ export class ReplayScene {
     return this.launch
   }
 
-  /** Opens a missile: its whole flight, from just before the launch, stopping where it hits or passes */
+  /** Opens a missile: its whole flight, slowly, from just before the launch, stopping where it hits or passes */
   openLaunch(index: number, camera: CameraMode = 'missile') {
     this.selectLaunch(index)
     if (!this.launch) return

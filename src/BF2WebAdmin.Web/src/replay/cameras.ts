@@ -72,6 +72,10 @@ const b = makePose()
 const past = makePose()
 const v = new Vector3()
 const w = new Vector3()
+const RIGHT = new Vector3(1, 0, 0)
+const tilt = new Quaternion()
+/** The camera behind a missile looks this far (radians) over it */
+const MISSILE_TILT = 0.106
 
 /** What dragging and the wheel do to the outside cameras: turn, tilt and zoom around the subject */
 /** A camera follows the mouse in about this many ms: over the steps of the mouse, and not felt as late */
@@ -398,19 +402,15 @@ export class Rigs {
     this.followValid = true
     const yaw = yawOf(this.followDirection)
     const pitch = Math.asin(MathUtils.clamp(-this.followDirection.y, -1, 1))
-    out.position.copy(a.position).add(offsetAt(yaw + c.user.yaw, MathUtils.clamp(pitch + 0.17 + c.user.pitch, -1.5, 1.5), 8.5 * c.user.zoom, w))
-    w.copy(a.position).addScaledVector(this.followDirection, 14 * Math.max(Math.cos(c.user.yaw), 0))
     // After its hit it backs away along the missile's path and keeps what was hit in the picture, as it falls
     const after = hitTarget(launch) ? (c.tick - launch.end) / TICK_RATE : 0
-    if (after > 0 && launch.hitRoot && c.world.wreckPose(launch.hitRoot, launch.end, c.tick, b)) {
-      const u = MathUtils.smoothstep(after, 0, 1.4)
-      const anchor = a.position.lerp(b.position, u)
-      const distance = (8.5 + 17 * u) * c.user.zoom
-      out.position.copy(anchor).add(offsetAt(yaw + c.user.yaw, MathUtils.clamp(pitch + 0.17 + 0.1 * u + c.user.pitch, -1.5, 1.5), distance, v))
-      w.lerp(anchor, u)
-    }
+    const u = after > 0 && launch.hitRoot && c.world.wreckPose(launch.hitRoot, launch.end, c.tick, b) ? MathUtils.smoothstep(after, 0, 1.4) : 0
+    const centre = u ? a.position.lerp(b.position, u) : a.position
+    out.position.copy(centre).add(offsetAt(yaw + c.user.yaw, MathUtils.clamp(pitch + 0.17 + 0.1 * u + c.user.pitch, -1.5, 1.5), (8.5 + 17 * u) * c.user.zoom, w))
     this.keepAbove(out.position, c, 1)
-    lookAt(out.position, w, out.quaternion)
+    // It turns around the missile, which keeps its place in the picture: a little below the middle, with room for what is ahead
+    lookAt(out.position, centre, out.quaternion)
+    out.quaternion.multiply(tilt.setFromAxisAngle(RIGHT, MISSILE_TILT * (1 - u)))
     out.fov = c.fov
     out.label = 'Missile'
     return true

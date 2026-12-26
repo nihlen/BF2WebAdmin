@@ -55,4 +55,6 @@ test('the camera of the dead backs out of the wreck and puts the killer behind i
 test("the field of view is the game's from 4:3 to 16:9", () => {
   near(adjustedFovDegrees(1.1, 1920, 1080), 63.03)
   near(adjustedFovDegrees(1.1, 1024, 768), 63.03, 0.1)
+  // An upright phone
+  near(adjustedFovDegrees(1.1, 390, 844), 85.94, 0.1)
 })

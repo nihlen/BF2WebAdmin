@@ -181,7 +181,14 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   const scene = useScene()
   const navigate = useNavigate()
   const settings = useSettings()
-  const [panel, setPanel] = useState<Panel>(null)
+  // A link to a missile opens with its numbers
+  const [panel, setPanel] = useState<Panel>(() => (scene.selectedLaunch && window.innerWidth >= 640 ? 'missiles' : null))
+  const panelBefore = useRef(panel)
+  useEffect(() => {
+    // Closing the missiles leaves the picked one: the view and the speed go back to what they were
+    if (panelBefore.current === 'missiles' && panel === null) scene.selectLaunch(null)
+    panelBefore.current = panel
+  }, [scene, panel])
   const [hud, setHud] = useState<HudMode>('full')
   // Counts the changes: each shows for a moment what is on
   const [hudChanges, setHudChanges] = useState(0)

@@ -40,6 +40,11 @@ export class PlaybackClock {
     return this.replay !== null
   }
 
+  /** The speed that was set, also during an instant replay */
+  get normalSpeed() {
+    return this.replay?.speed ?? this.speed
+  }
+
   /** The speed in effect: slower around a kill with autoSlow */
   get effectiveSpeed() {
     if (this.autoSlow && !this.replay && this.speed <= 1 && this.slow.some((s) => this.tick >= s.from && this.tick < s.to)) return Math.min(this.speed, this.slowSpeed)

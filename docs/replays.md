@@ -116,6 +116,10 @@ and the values in `ahe_*.tweak`), with its field of view of 1.1 radians (63 degr
   wreck was last, until they spawn again.
 - **Fly-by:** the game's points and field of view. The next point comes when the helicopter has flown past, not on a timer.
 
+**A picked TV missile** (the Missiles panel) plays at 0.25x; a slow speed chosen while looking at one stays for the next. It
+is seen from behind (the camera turns around the missile, which keeps its place in the picture), from its own TV camera or
+from the side, where it hit or passed. Closing the panel goes back to the camera and the speed from before.
+
 A jump into a chase, a death or a TV missile's camera works out the seconds before, so that a paused link shows what
 playing up to there does.
 Orbit, versus, tactical, the camera behind a missile and the one at a hit are not in the game; "Field of view" in the View

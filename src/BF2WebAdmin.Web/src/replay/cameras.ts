@@ -18,6 +18,7 @@ import {
   VIEW_MODES,
 } from '../viewer/cameras.ts'
 import { forwardOf } from '../viewer/coords.ts'
+import { Drag } from '../viewer/drag.ts'
 import { type Launch, launchKeyTick } from './match.ts'
 import { type ProjectileTrack, TICK_RATE } from './types.ts'
 import { type PlayerSample, type Pose, makePose, type ReplayWorld } from './world.ts'
@@ -72,15 +73,19 @@ const v = new Vector3()
 const w = new Vector3()
 
 /** What dragging and the wheel do to the outside cameras: turn, tilt and zoom around the subject */
+/** A camera follows the mouse in about this many ms: over the steps of the mouse, and not felt as late */
+export const LOOK_SMOOTHING = 30
+
 export class OrbitInput {
   yaw = 0
   pitch = 0
   zoom = 1
   sensitivity = 1
   enabled = true
+  /** Where the mouse has it; yaw, pitch and zoom follow */
+  private readonly to = { yaw: 0, pitch: 0, zoom: 1 }
   private dragging = false
-  private x = 0
-  private y = 0
+  private readonly drag: Drag
   private readonly pointers = new Map<number, { x: number; y: number }>()
   private pinch = 0
   private readonly dom: HTMLElement
@@ -89,6 +94,7 @@ export class OrbitInput {
 
   constructor(dom: HTMLElement) {
     this.dom = dom
+    this.drag = new Drag(dom, true)
     dom.addEventListener('pointerdown', this.down)
     dom.addEventListener('pointermove', this.move)
     dom.addEventListener('pointerup', this.up)
@@ -100,6 +106,14 @@ export class OrbitInput {
     this.yaw = 0
     this.pitch = 0
     this.zoom = 1
+    Object.assign(this.to, { yaw: 0, pitch: 0, zoom: 1 })
+  }
+
+  update(dtMs: number) {
+    const share = 1 - Math.exp(-dtMs / LOOK_SMOOTHING)
+    this.yaw += (this.to.yaw - this.yaw) * share
+    this.pitch += (this.to.pitch - this.pitch) * share
+    this.zoom += (this.to.zoom - this.zoom) * share
   }
 
   /** Whether the view is being dragged */
@@ -111,8 +125,7 @@ export class OrbitInput {
     if (!this.enabled || (e.button !== 0 && e.button !== 2)) return
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
     this.dragging = true
-    this.x = e.clientX
-    this.y = e.clientY
+    this.drag.start(e)
     this.pinch = 0
     this.dom.setPointerCapture(e.pointerId)
   }
@@ -123,34 +136,34 @@ export class OrbitInput {
     if (this.pointers.size === 2) {
       const [p, q] = [...this.pointers.values()]
       const distance = Math.hypot(p.x - q.x, p.y - q.y)
-      if (this.pinch) this.zoom = MathUtils.clamp((this.zoom * this.pinch) / Math.max(distance, 1), 0.15, 8)
+      if (this.pinch) this.to.zoom = MathUtils.clamp((this.to.zoom * this.pinch) / Math.max(distance, 1), 0.15, 8)
       this.pinch = distance
       return
     }
-    const dx = e.clientX - this.x
-    const dy = e.clientY - this.y
-    this.x = e.clientX
-    this.y = e.clientY
-    if (dx || dy) this.onUse()
-    this.yaw -= dx * 0.005 * this.sensitivity
-    this.pitch = MathUtils.clamp(this.pitch + dy * 0.004 * this.sensitivity, -1.6, 1.5)
+    const { x, y } = this.drag.step(e)
+    if (x || y) this.onUse()
+    this.to.yaw -= x * 0.0035 * this.sensitivity
+    this.to.pitch = MathUtils.clamp(this.to.pitch + y * 0.0028 * this.sensitivity, -1.6, 1.5)
   }
 
   private up = (e: PointerEvent) => {
     this.pointers.delete(e.pointerId)
     this.pinch = 0
-    if (!this.pointers.size) this.dragging = false
-    else [{ x: this.x, y: this.y }] = [...this.pointers.values()]
+    if (!this.pointers.size) {
+      this.dragging = false
+      this.drag.end()
+    } else this.drag.from(...[...this.pointers.values()].slice(0, 1) as [{ x: number; y: number }])
     if (this.dom.hasPointerCapture(e.pointerId)) this.dom.releasePointerCapture(e.pointerId)
   }
 
   private wheel = (e: WheelEvent) => {
     if (!this.enabled) return
     e.preventDefault()
-    this.zoom = MathUtils.clamp(this.zoom * Math.exp(Math.sign(e.deltaY) * 0.12), 0.15, 8)
+    this.to.zoom = MathUtils.clamp(this.to.zoom * Math.exp(Math.sign(e.deltaY) * 0.12), 0.15, 8)
   }
 
   dispose() {
+    this.drag.dispose()
     this.dom.removeEventListener('pointerdown', this.down)
     this.dom.removeEventListener('pointermove', this.move)
     this.dom.removeEventListener('pointerup', this.up)

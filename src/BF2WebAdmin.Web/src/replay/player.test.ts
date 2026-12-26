@@ -12,6 +12,7 @@ import { launchText, plainText } from './format-text.ts'
 import { settleFlights, settleReplay, steadyCamera } from './settle.ts'
 import { computeStats } from './stats.ts'
 import { indexAt, presentAt, samplePosition, sampleRotation, sampleVelocity } from './track.ts'
+import { cursorOf } from './tv-cursor.ts'
 import type { PlayerTrack, Replay } from './types.ts'
 import { readUrlState, writeUrlState } from './url-state.ts'
 import { makePose, ReplayWorld } from './world.ts'
@@ -463,5 +464,26 @@ test('a TV launch goes from the launcher to the missile, although the server has
       assert.ok(rigs.pov(track.owner, { ...c, tick }, frame))
       assert.equal(frame.label, tick < from ? 'TV launcher' : bot ? 'TV missile (inferred)' : 'TV missile', `${bot ? 'bot' : 'player'}, tick ${tick - from}`)
     }
+  }
+})
+
+test('the TV cursor moves smoothly although the server steers in bursts', () => {
+  // Every second tick has all the turning of two, as with a real player: 10 a second to the right, then as much to the left
+  const n = 90
+  const rot = new Float32Array(n * 3)
+  for (let i = 1; i < n; i++) {
+    const rate = i <= 6 ? 0 : (i % 2 ? 20 : 0) * (i < 50 ? 1 : -1)
+    rot.set([rot[i * 3 - 3] + rate / 30, rot[i * 3 - 2] + (i <= 6 ? 0 : 1.7 / 30), 0], i * 3)
+  }
+  const track = { ticks: Int32Array.from({ length: n }, (_, i) => 1000 + i), rot }
+  assert.deepEqual(cursorOf(track, 990), { x: 0, y: 0 })
+  assert.ok(Math.abs(cursorOf(track, 1030).x - 10 / 216) < 0.002)
+  assert.ok(Math.abs(cursorOf(track, 1075).x + 10 / 216) < 0.002)
+  assert.ok(Math.abs(cursorOf(track, 1030).y) < 0.001)
+  let last = cursorOf(track, 1000).x
+  for (let t = 1000.5; t < 1089; t += 0.5) {
+    const { x } = cursorOf(track, t)
+    assert.ok(Math.abs(x - last) < 0.009, `${t}: ${x - last}`)
+    last = x
   }
 })

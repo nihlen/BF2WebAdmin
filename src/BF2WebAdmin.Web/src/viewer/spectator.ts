@@ -1,4 +1,5 @@
 import { Euler, Vector3, type PerspectiveCamera } from 'three'
+import { Drag } from './drag'
 import { BACK, BOOST, DOWN, FORWARD, LEFT, RIGHT, SLOW, UP } from './keys'
 
 const _euler = new Euler(0, 0, 0, 'YXZ')
@@ -17,6 +18,10 @@ export class SpectatorControls {
   slowFactor = 0.25
   /** Lowest camera height (the sea level) */
   minHeight = -Infinity
+  /** Radians the view turns for a pixel of the mouse */
+  lookSpeed = 0.004
+  /** The view follows the mouse in about this many ms, over the steps of the mouse; 0 at once */
+  smoothing = 0
   /** The mouse buttons that look around when dragged (the map builder leaves the left one to selecting) */
   lookButtons: number[] = [0, 2]
   /** Which keys (KeyboardEvent.code) fly which way */
@@ -28,16 +33,19 @@ export class SpectatorControls {
   private readonly velocity = new Vector3()
   private yaw = 0
   private pitch = 0
+  private shownYaw = 0
+  private shownPitch = 0
   private dragging = false
-  private lastX = 0
-  private lastY = 0
+  private readonly drag: Drag
 
   private readonly camera: PerspectiveCamera
   private readonly dom: HTMLElement
 
-  constructor(camera: PerspectiveCamera, dom: HTMLElement) {
+  /** With `lock` a drag goes on where the screen ends (see Drag) */
+  constructor(camera: PerspectiveCamera, dom: HTMLElement, lock = false) {
     this.camera = camera
     this.dom = dom
+    this.drag = new Drag(dom, lock)
     dom.addEventListener('pointerdown', this.onPointerDown)
     dom.addEventListener('pointermove', this.onPointerMove)
     dom.addEventListener('pointerup', this.onPointerUp)
@@ -49,8 +57,8 @@ export class SpectatorControls {
   /** Takes over the camera's current view direction (after another mode or a scripted move) */
   syncFromCamera() {
     _euler.setFromQuaternion(this.camera.quaternion, 'YXZ')
-    this.yaw = _euler.y
-    this.pitch = _euler.x
+    this.yaw = this.shownYaw = _euler.y
+    this.pitch = this.shownPitch = _euler.x
     this.velocity.set(0, 0, 0)
   }
 
@@ -95,31 +103,31 @@ export class SpectatorControls {
     this.camera.position.addScaledVector(this.velocity, dtMs / 1000)
     this.camera.position.y = Math.max(this.camera.position.y, this.minHeight)
 
-    _euler.set(this.pitch, this.yaw, 0, 'YXZ')
+    const share = this.smoothing > 0 ? 1 - Math.exp(-dtMs / this.smoothing) : 1
+    this.shownYaw += (this.yaw - this.shownYaw) * share
+    this.shownPitch += (this.pitch - this.shownPitch) * share
+    _euler.set(this.shownPitch, this.shownYaw, 0, 'YXZ')
     this.camera.quaternion.setFromEuler(_euler)
   }
 
   private onPointerDown = (e: PointerEvent) => {
     if (!this.enabled || !this.lookButtons.includes(e.button)) return
     this.dragging = true
-    this.lastX = e.clientX
-    this.lastY = e.clientY
+    this.drag.start(e)
     this.dom.setPointerCapture(e.pointerId)
   }
 
   private onPointerMove = (e: PointerEvent) => {
     if (!this.enabled || !this.dragging) return
-    const dx = e.clientX - this.lastX
-    const dy = e.clientY - this.lastY
-    this.lastX = e.clientX
-    this.lastY = e.clientY
-    this.yaw -= dx * 0.004
-    this.pitch = Math.min(Math.max(this.pitch - dy * 0.004, -Math.PI / 2 + 0.01), Math.PI / 2 - 0.01)
+    const { x, y } = this.drag.step(e)
+    this.yaw -= x * this.lookSpeed
+    this.pitch = Math.min(Math.max(this.pitch - y * this.lookSpeed, -Math.PI / 2 + 0.01), Math.PI / 2 - 0.01)
   }
 
   private onPointerUp = (e: PointerEvent) => {
     if (!this.dragging) return
     this.dragging = false
+    this.drag.end()
     if (this.dom.hasPointerCapture(e.pointerId)) this.dom.releasePointerCapture(e.pointerId)
   }
 
@@ -143,6 +151,7 @@ export class SpectatorControls {
   }
 
   dispose() {
+    this.drag.dispose()
     this.dom.removeEventListener('pointerdown', this.onPointerDown)
     this.dom.removeEventListener('pointermove', this.onPointerMove)
     this.dom.removeEventListener('pointerup', this.onPointerUp)

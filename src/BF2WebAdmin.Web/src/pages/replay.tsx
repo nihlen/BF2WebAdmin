@@ -412,7 +412,7 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
               {settings.crewPanels && !gameHud && <div className="replay-tall max-sm:hidden"><CrewPanel index={0} /></div>}
             </div>
             {/* Between the game's bars, where nothing of its HUD is */}
-            <div className={gameHud ? 'replay-tall absolute top-full flex items-center max-sm:hidden' : 'absolute bottom-2 left-1/2 -translate-x-1/2'} style={gameHud ? gameHudGap : undefined}>
+            <div className={gameHud ? cn('replay-tall absolute top-full left-1/2 flex -translate-x-1/2 items-center justify-center transition-opacity duration-300 max-sm:hidden', away && 'opacity-0') : 'absolute bottom-2 left-1/2 -translate-x-1/2'} style={gameHud ? gameHudGap : undefined}>
               <Observed compact={gameHud} />
             </div>
             {settings.crewPanels && !gameHud && <div className="replay-tall max-sm:hidden"><CrewPanel index={1} /></div>}

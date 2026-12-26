@@ -4,6 +4,7 @@ import {
   CapsuleGeometry,
   Color,
   HemisphereLight,
+  MathUtils,
   Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
@@ -22,7 +23,7 @@ import { SpectatorControls } from '@/viewer/spectator'
 import { disposeTree } from '@/viewer/world'
 import { MissileAnalysis } from './analysis'
 import { type Arena, loadArena } from './arena'
-import { applyFrame, type CameraMode, type Frame, makeFrame, missilePose, OrbitInput, type RigContext, Rigs } from './cameras'
+import { applyFrame, type CameraMode, type Frame, LOOK_SMOOTHING, makeFrame, missilePose, OrbitInput, type RigContext, Rigs } from './cameras'
 import { type ClockEvent, PlaybackClock } from './clock'
 import { PARTS_COLOR, teamColor, TESTED_COLOR } from './colors'
 import { planShots, type Shot, shotAt } from './director'
@@ -36,6 +37,7 @@ import { buildMatch, crewIndexOf, damageTaken, isAttackHeli, type Launch, launch
 import { Ribbon, setRibbonResolution } from './ribbon'
 import { type Settings, withoutOverlays } from './settings'
 import { settleReplay } from './settle'
+import { cursorOf } from './tv-cursor'
 import { type Replay, TICK_RATE, type VehicleTrack } from './types'
 import { makePose, ReplayWorld } from './world'
 
@@ -177,7 +179,8 @@ export class ReplayScene {
     this.orbit = new OrbitInput(this.renderer.domElement)
     this.orbit.onUse = () => this.takeOver()
     this.renderer.domElement.addEventListener('wheel', this.onFlyWheel, { passive: false })
-    this.spectator = new SpectatorControls(this.camera, this.renderer.domElement)
+    this.spectator = new SpectatorControls(this.camera, this.renderer.domElement, true)
+    this.spectator.smoothing = LOOK_SMOOTHING
     this.spectator.whileLooking = new Set()
 
     this.applySettings(settings)
@@ -635,11 +638,14 @@ export class ReplayScene {
         this.camera.fov = this.settings.fov
         this.camera.updateProjectionMatrix()
       }
+      // The picture moves by a pixel and a half for one of the mouse, at any size and field of view
+      this.spectator.lookSpeed = (1.5 * MathUtils.degToRad(this.camera.fov) * this.pixelRatio * this.settings.sensitivity) / this.renderer.domElement.height
       this.spectator.update(dtMs)
       const floor = this.heightAt(this.camera.position.x, this.camera.position.z) + 0.6
       if (this.camera.position.y < floor) this.camera.position.y = floor
       return
     }
+    this.orbit.update(dtMs)
     const { tick } = this.clock
     let mode = this.mode
     let { player } = this
@@ -1057,36 +1063,10 @@ export class ReplayScene {
     return (last + (distance - profile[last]) / speed) / TICK_RATE
   }
 
-  /**
-   * Where the TV missile's gunner has the cursor in the picture, as an offset from its centre in shares of the picture's
-   * height (x right, y down); null when it is not a TV picture. Before the launch it is shown in the middle. The recording
-   * has no cursor: it is worked out from how hard the missile turns, which the game makes proportional to it up to its 45° a second. Measured in the game:
-   * 0.30°/s a pixel at 720 lines, and a centred cursor lets the missile sink by 1.7°/s
-   */
-  tvCursor(): { x: number; y: number; estimated: boolean } | null {
+  /** Where the TV missile's gunner has the cursor in the picture (see cursorOf), before the launch in the middle; null when it is not a TV picture */
+  tvCursor(): { x: number; y: number } | null {
     if (!this.frame.tv) return null
-    const track = this.frame.riding
-    if (!track) return { x: 0, y: 0, estimated: true }
-    const { tick } = this.clock
-    const { ticks, rot } = track
-    const last = ticks.length - 1
-    // Unsteered for its first 6 ticks
-    if (last < 10) return { x: 0, y: 0, estimated: true }
-    const rates = (i: number) => {
-      const k = Math.min(Math.max(i, 7), last - 2)
-      const turn = (axis: number) => {
-        const d = rot[(k + 2) * 3 + axis] - rot[(k - 2) * 3 + axis]
-        return ((((d + 540) % 360) - 180) * TICK_RATE) / (ticks[k + 2] - ticks[k - 2])
-      }
-      return [turn(0) * Math.cos((rot[k * 3 + 1] * Math.PI) / 180), turn(1)] as const
-    }
-    const at = tick - ticks[0]
-    const i = Math.floor(at)
-    const [one, two] = [rates(i), rates(i + 1)]
-    const mix = (axis: 0 | 1) => one[axis] + (two[axis] - one[axis]) * (at - i)
-    const share = (rate: number) => Math.min(Math.max(rate / 216, -0.21), 0.21)
-    const in_ = Math.min(Math.max((at - 4) / 4, 0), 1)
-    return { x: share(mix(0)) * in_, y: share(mix(1) - 1.7) * in_, estimated: true }
+    return this.frame.riding ? cursorOf(this.frame.riding, this.clock.tick) : { x: 0, y: 0 }
   }
 
   private profile: number[] | null = null

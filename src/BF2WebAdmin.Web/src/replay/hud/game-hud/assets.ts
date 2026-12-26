@@ -6,8 +6,8 @@ import { viewerAssets } from '@/lib/static-assets'
 /** The height of the bars at the bottom, which the player's own texts stay above */
 export const gameHudBars = 'min(6.4vh, 4.8vw)'
 
-/** The free place between the bars, for the name of whose picture it is */
-export const gameHudGap = { left: 'calc(50% - min(7vw, 12.4vh))', height: gameHudBars }
+/** The free place between the bars, in the middle of the picture, for the name of whose picture it is */
+export const gameHudGap = { width: 'min(14vw, 24.8vh)', height: gameHudBars }
 
 export type Box = [x: number, y: number, w: number, h: number]
 export type Tint = 'hud' | 'cream' | 'faded' | 'black' | null

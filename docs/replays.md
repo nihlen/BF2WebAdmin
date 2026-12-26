@@ -128,7 +128,11 @@ to how far the cursor is from the middle, up to its limit. A cursor further out 
 limit, and before the launch it is shown in the middle. The server applies a player's steering in bursts, a turn in one
 tick and none in the next, so the estimate is an average over about a tenth of a second to each side.
 
-`H` hides everything that is not the game's picture, plates and trails too; `H` or `Esc` brings it back.
+`H` goes from everything to only the game's own HUD, then to no HUD, and back; in the last two the player's plates, trails
+and marks are gone too. `Esc` brings everything back.
+
+A helicopter's rotor turns when it has a pilot, and stops as the game's does (`ReplayWorld.rotor`, from `EngineBase.cpp` and
+`Rotor.cpp`): the recording has no engine state, but who sits where.
 
 In a player's own picture (pilot, gunner, TV launcher and TV missile) the player draws the game's own HUD
 (`src/replay/hud/game-hud`, setting "Battlefield 2 HUD in first person") from files `tools/arena-hud` makes, under

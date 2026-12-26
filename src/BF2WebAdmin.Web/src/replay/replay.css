@@ -74,6 +74,8 @@
 .replay-in { animation: replay-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .replay-rise { animation: replay-rise 320ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .replay-hit { animation: replay-hit 700ms ease-out; }
+@keyframes replay-note { 0%, 80% { opacity: 1; } to { opacity: 0; visibility: hidden; } }
+.replay-note { animation: replay-note 1.8s ease-in forwards; }
 
 @media (prefers-reduced-motion: reduce) {
   .replay-in, .replay-rise, .replay-hit { animation: none; }

@@ -227,7 +227,7 @@ export class ReplayScene {
     this.spectator.minHeight = this.arena.seaLevel + 2
     this.effects = new Effects(this.scene, this.models)
     this.effects.setTerrain((x, z) => this.heightAt(x, z), this.arena.seaLevel)
-    this.effects.setTracks(this.replay)
+    this.effects.setTracks(this.replay, (track, tick) => this.world.rotor(track, tick).running)
     this.flash = new Flash(this.match.launches)
     this.scene.add(this.flash.mesh)
     if (!this.scene.environment) this.addEnvironment()
@@ -723,6 +723,8 @@ export class ReplayScene {
         view.heli.setFirstPerson(own ? inside!.seat : null, inside?.cockpit)
         const crew = this.world.crewOf(track.id, tick)
         view.heli.setCrew(crew.some((p) => p.seat === 0), crew.some((p) => p.seat === 1))
+        const rotor = this.world.rotor(track, tick)
+        view.heli.setRotor(rotor.speed, rotor.running)
         const highlight = settings.xray && !own && !this.frame.tv && crew.length > 0
         if (highlight !== view.highlight) {
           view.highlight = highlight

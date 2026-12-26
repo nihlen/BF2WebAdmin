@@ -193,6 +193,7 @@ export class Effects {
   private flights: Flight[] = []
   private blasts: Blast[] = []
   private replay: Replay | null = null
+  private engineRuns: (track: VehicleTrack, tick: number) => boolean = () => true
   /** Per string: what the projectile of that name is */
   private kinds: Kind[] = []
   /** Per shot, filled when it first flies: seconds until it ends (NaN: not worked out), where, and on what */
@@ -226,8 +227,10 @@ export class Effects {
     return this.sprites.count
   }
 
-  setTracks(replay: Replay) {
+  /** engineRuns: whether a helicopter's engine runs at a tick; without it they all do */
+  setTracks(replay: Replay, engineRuns = this.engineRuns) {
     this.replay = replay
+    this.engineRuns = engineRuns
     this.kinds = replay.strings.map(kindOf)
     this.vehicles = replay.vehicles
       .filter((track) => track.ticks.length)
@@ -426,7 +429,7 @@ export class Effects {
     for (let n = Math.ceil(start / 2); n * 2 <= this.tick; n++) {
       const te = n * 2
       const i = indexAt(ticks, te)
-      if (i < 0 || health[i] <= 0 || !this.position(track, te, _p)) continue
+      if (i < 0 || health[i] <= 0 || !this.engineRuns(track, te) || !this.position(track, te, _p)) continue
       const floor = this.floor(_p.x, _p.z)
       const height = _p.y - floor
       if (height > REACH || height < -3) continue

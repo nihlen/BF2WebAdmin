@@ -2,6 +2,9 @@
 const LOCK_AFTER_MS = 4000
 /** This near the screen's edge (share of it) the mouse soon has no room left */
 const EDGE = 0.15
+/** This long after the pointer is locked or let go a move can be false, ms, and this much longer than the last one it is, pixels */
+const SETTLES_MS = 250
+const FALSE_JUMP = 30
 
 /**
  * How far the mouse goes while a button is held. A cursor stops at the edge of the screen: before it gets there, or when
@@ -18,6 +21,9 @@ export class Drag {
   private since = 0
   private x = 0
   private y = 0
+  private locked = false
+  private settled = 0
+  private last = { x: 0, y: 0 }
 
   constructor(dom: HTMLElement, lockable: boolean) {
     this.dom = dom
@@ -29,6 +35,7 @@ export class Drag {
     this.held = true
     this.asked = false
     this.since = e.timeStamp
+    this.last = { x: 0, y: 0 }
     this.x = e.clientX
     this.y = e.clientY
   }
@@ -42,9 +49,17 @@ export class Drag {
   /** CSS pixels since the last event */
   step(e: PointerEvent) {
     const locked = document.pointerLockElement === this.dom
-    const step = { x: locked ? e.movementX : e.clientX - this.x, y: locked ? e.movementY : e.clientY - this.y }
+    if (locked !== this.locked) {
+      this.locked = locked
+      this.settled = e.timeStamp + SETTLES_MS
+    }
+    let step = { x: locked ? e.movementX : e.clientX - this.x, y: locked ? e.movementY : e.clientY - this.y }
     this.x = e.clientX
     this.y = e.clientY
+    // Firefox measures a move that was under way when the lock came from the middle of the window: a jump of half a screen.
+    // The mouse goes on as it did instead
+    if (e.timeStamp < this.settled && Math.hypot(step.x, step.y) > Math.hypot(this.last.x, this.last.y) + FALSE_JUMP) step = this.last
+    this.last = step
     if (this.lockable && !this.asked && !locked && e.pointerType === 'mouse' && (step.x || step.y) && (e.timeStamp - this.since > LOCK_AFTER_MS || nearEdge(e))) {
       this.asked = this.mine = true
       // Refused: the drag ends at the edge, as without it. Old browsers return nothing

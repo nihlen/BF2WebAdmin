@@ -41,7 +41,8 @@ import { GAME_TO_LINEAR } from './arena-shading'
 export interface HeliModel {
   /** Origin and orientation as in viewer/helis.ts: faces -Z, +Y up */
   group: Group
-  setRotor(on: boolean): void
+  /** How fast the rotor turns, 0..1, and whether the engine runs: a rotor that comes to a stop shows its blades */
+  setRotor(speed: number, running: boolean): void
   /** The gun turret's aim in the helicopter's frame (three.js axes, forward -Z); null: at rest */
   setGun(rotationLocal: Quaternion | null): void
   /** 1 intact, 0 a burnt-out wreck. The smoke is the Effects' (it reads the health from the tracks) */
@@ -99,15 +100,15 @@ class FallbackHeli implements HeliModel {
   readonly group: Group
   private readonly model: SimpleHeli
   private time = 0
-  private rotor = true
+  private rotor = 1
 
   constructor(z10: boolean, node?: Object3D) {
     this.model = new SimpleHeli('#aab0b4', z10, node)
     this.group = this.model.root
   }
 
-  setRotor(on: boolean) {
-    this.rotor = on
+  setRotor(speed: number) {
+    this.rotor = speed
   }
   setGun() {}
   setHealth() {}
@@ -117,8 +118,8 @@ class FallbackHeli implements HeliModel {
   }
   setCrew() {}
   update(dt: number) {
-    if (this.rotor) this.time += dt * 1000
-    this.model.animate(this.time, this.rotor)
+    this.time += dt * 1000 * this.rotor
+    this.model.animate(this.time, this.rotor > 0)
   }
   dispose() {
     disposeTree(this.group)
@@ -334,7 +335,9 @@ class ArenaHeli implements HeliModel {
   private readonly root: Object3D
   private readonly short: string
   private readonly shared: Shared
-  private rotorOn = true
+  private rotorSpeed = 1
+  /** The blades are drawn, not the disc they blur into */
+  private blades = false
   private wrecked = false
   private seat: number | null = null
   private cockpit = true
@@ -445,11 +448,11 @@ class ArenaHeli implements HeliModel {
     const rotors = !this.wrecked && (outside || this.cockpit)
     set('main_rotor', rotors)
     set('tail_rotor', rotors && outside)
-    const blades = !this.rotorOn || Math.abs(this.rate) < BLADES_BELOW
+    const { blades } = this
     for (const rotor of ['main_rotor', 'tail_rotor']) {
       const hub = this.parts.get(rotor)
       hub?.traverse((o) => {
-        if (o.name.endsWith('_blur')) o.visible = this.rotorOn && !blades
+        if (o.name.endsWith('_blur')) o.visible = !blades
       })
       // The blades are the hub node's own mesh (one mesh, or a child per material)
       for (const mesh of this.bladeMeshes(rotor)) mesh.layers.set(blades ? 0 : HIDDEN_LAYER)
@@ -465,10 +468,11 @@ class ArenaHeli implements HeliModel {
     return [hub, ...hub.children.filter((c) => !c.name.endsWith('_blur'))]
   }
 
-  setRotor(on: boolean) {
-    if (on === this.rotorOn) return
-    this.rotorOn = on
-    this.show()
+  private running = true
+
+  setRotor(speed: number, running: boolean) {
+    this.rotorSpeed = speed
+    this.running = running
   }
 
   setGun(rotationLocal: Quaternion | null) {
@@ -539,13 +543,16 @@ class ArenaHeli implements HeliModel {
     this.lastUpdate = now
     // How fast the replay runs, smoothed: which rotor to draw. A seek is not a speed
     if (real > 0 && real < 0.5) {
-      const was = Math.abs(this.rate) < BLADES_BELOW
       this.rate += (MathUtils.clamp(dt / real, -8, 8) - this.rate) * (dt === 0 ? 1 : 0.2)
-      if (was !== Math.abs(this.rate) < BLADES_BELOW) this.show()
     }
-    if (!this.rotorOn) return
+    const blades = !this.running || this.rotorSpeed < 0.5 || Math.abs(this.rate) < BLADES_BELOW
+    if (blades !== this.blades) {
+      this.blades = blades
+      this.show()
+    }
+    if (!this.rotorSpeed) return
     // The disc turns slower than the blades, which would stand still or run backwards at the screen's rate
-    const slow = Math.abs(this.rate) < BLADES_BELOW ? 1 : 0.13
+    const slow = (blades ? 1 : 0.13) * this.rotorSpeed
     this.mainAngle = (this.mainAngle + dt * MAIN_SPEED * slow) % (Math.PI * 2)
     this.tailAngle = (this.tailAngle + dt * TAIL_SPEED * slow) % (Math.PI * 2)
     const spin = (part: string, axis: Vector3, angle: number) => {

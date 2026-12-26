@@ -108,6 +108,8 @@ const parts = {
     await (await picture).saveAs(path.join(args.out, 'picture.png'))
     await scene(page, (r) => { const k = r.match.kills[0].t; r.clock.loop = { from: k - 45, to: k + 15 }; r.clock.seek(k - 45); r.clock.play() })
     await page.waitForTimeout(200)
+    // The controls hide when the mouse rests
+    await page.mouse.move(700, 480)
     const clip = page.waitForEvent('download', { timeout: 15_000 })
     await page.getByRole('button', { name: 'Save the A-B loop as a video' }).click()
     const video = await clip
@@ -116,7 +118,6 @@ const parts = {
     await scene(page, (r) => { const k = r.match.kills[0].t; r.clock.setSpeed(8); r.clock.loop = { from: k - 400, to: k + 80 }; r.clock.seek(k - 400); r.clock.play(); window.__loops = 0; r.onClock.add((e) => e === 'loop' && window.__loops++) })
     const fast = page.waitForEvent('download', { timeout: 15_000 })
     await page.evaluate(() => (window.__loops = 0))
-    // The controls hide when the mouse rests
     await page.mouse.move(700, 500)
     await page.getByRole('button', { name: 'Save the A-B loop as a video' }).click()
     await fast

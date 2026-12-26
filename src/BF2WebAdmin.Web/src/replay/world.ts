@@ -1,9 +1,9 @@
-import { Quaternion, Vector3 } from 'three'
+import { MathUtils, Quaternion, Vector3 } from 'three'
 import { rotToQuaternion } from '../viewer/coords.ts'
 import { type CrewMember, isAttackHeli, type Match, memberId, playerById, playerKey, roundIndexAt } from './match.ts'
 import { wreckEnd } from './settle.ts'
 import { indexAt, MAX_GAP, presentAt, samplePosition, sampleRotation, sampleVelocity } from './track.ts'
-import type { AimTrack, PlayerTrack, ProjectileTrack, Replay, VehicleTrack } from './types.ts'
+import { type AimTrack, type PlayerTrack, type ProjectileTrack, type Replay, TICK_RATE, type VehicleTrack } from './types.ts'
 
 // The state of everything at a tick, interpolated, in the scene's coordinates. Reads the replay only.
 
@@ -27,6 +27,12 @@ export type PlayerSample = {
 
 const _q = new Quaternion()
 const _v = new Vector3()
+const _velocity = new Vector3()
+
+/** The game's engine and rotor, ticks: EngineRunningTimer and the time a rotor takes to stop. How long it takes to start is a guess */
+const ENGINE_GOES_ON = 5 * TICK_RATE
+const ROTOR_STOPS = 3 * TICK_RATE
+const ROTOR_STARTS = 1.5 * TICK_RATE
 
 function group<T>(items: T[], keyOf: (item: T) => number) {
   const map = new Map<number, T[]>()
@@ -204,6 +210,55 @@ export class ReplayWorld {
   }
 
   /** Who sits in a vehicle, pilot first */
+  /** When each vehicle had a pilot, by its id: [first tick, last tick], in order */
+  private pilots: Map<number, [number, number][]> | null = null
+
+  private pilotedSpans(root: number) {
+    if (!this.pilots) {
+      this.pilots = new Map()
+      for (const { ticks, life, flags, seat, root: roots } of this.replay.playerTracks) {
+        let open: { root: number; span: [number, number] } | null = null
+        for (let i = 0; i < ticks.length; i++) {
+          if (life[i] === 0 || !(flags[i] & 1) || seat[i] !== 0) open = null
+          else if (open?.root === roots[i] && ticks[i] - open.span[1] <= MAX_GAP) open.span[1] = ticks[i]
+          else {
+            open = { root: roots[i], span: [ticks[i], ticks[i]] }
+            this.pilots.set(roots[i], [...(this.pilots.get(roots[i]) ?? []), open.span])
+          }
+        }
+      }
+      for (const spans of this.pilots.values()) spans.sort((a, b) => a[0] - b[0])
+    }
+    return this.pilots.get(root) ?? []
+  }
+
+  /**
+   * A helicopter's rotor: how fast it turns (0..1) and whether the engine runs. As in the game (EngineBase.cpp, Rotor.cpp)
+   * the engine runs with a pilot in it, 5 s longer when they leave it in the air, and the rotor then takes 3 s to stop
+   */
+  rotor(track: VehicleTrack, tick: number) {
+    let speed = 0
+    for (const [from, to] of this.pilotedSpans(track.id)) {
+      if (from > tick) break
+      // The game uses a vehicle's id again
+      if (to < track.ticks[0]) continue
+      const started = from - Math.max(this.replay.startTick, track.ticks[0]) < TICK_RATE / 2 ? 1 : Math.min((tick - from) / ROTOR_STARTS, 1)
+      if (tick <= to + 1) return { speed: Math.max(started, speed), running: true }
+      speed = 0
+      if (tick > to + ENGINE_GOES_ON + ROTOR_STOPS) continue
+      const i = presentAt(track.ticks, to)
+      // Shot down, not left: the one that comes back in its place has not run
+      let k = Math.max(i, 0)
+      while (k < track.ticks.length && track.ticks[k] <= tick && track.health[k] > 0) k++
+      if (k < track.ticks.length && track.ticks[k] <= tick) continue
+      const flying = i >= 0 && sampleVelocity(track.ticks, track.pos, i, _velocity).length() > 2
+      const stops = to + (flying ? ENGINE_GOES_ON : 0)
+      if (tick <= stops) return { speed: 1, running: true }
+      speed = MathUtils.clamp(1 - (tick - stops) / ROTOR_STOPS, 0, 1)
+    }
+    return { speed, running: false }
+  }
+
   crewOf(root: number, tick: number) {
     const crew: PlayerSample[] = []
     for (const id of this.players.keys()) {

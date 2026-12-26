@@ -16,6 +16,7 @@ import { CrewPanel } from '@/replay/hud/crew-panel'
 import { Chat, KillFeed, Observed, TvSight } from '@/replay/hud/feed'
 import { GameHud } from '@/replay/hud/game-hud'
 import { gameHudBars, gameHudGap } from '@/replay/hud/game-hud/assets'
+import { type HudMode, HudModeNote, hudModes } from '@/replay/hud/hud-mode'
 import { Minimap } from '@/replay/hud/minimap'
 import { AnalysisLegend, HelpPanel, MissilePanel, StatsPanel, ViewPanel } from '@/replay/hud/panels'
 import { RoundBanner, Scoreboard } from '@/replay/hud/scoreboard'
@@ -181,12 +182,18 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   const navigate = useNavigate()
   const settings = useSettings()
   const [panel, setPanel] = useState<Panel>(null)
-  const [hidden, setHidden] = useState(false)
-  const hiddenNow = useRef(false)
+  const [hud, setHud] = useState<HudMode>('full')
+  // Counts the changes: each shows for a moment what is on
+  const [hudChanges, setHudChanges] = useState(0)
+  const hudNow = useRef<HudMode>('full')
   useEffect(() => {
-    hiddenNow.current = hidden
-    scene.setClean(hidden)
-  }, [scene, hidden])
+    scene.setClean(hud !== 'full')
+  }, [scene, hud])
+  const showHud = useCallback((mode: HudMode) => {
+    hudNow.current = mode
+    setHud(mode)
+    setHudChanges((n) => n + 1)
+  }, [])
   const [idle, setIdle] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [clipping, setClipping] = useState(false)
@@ -340,14 +347,14 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
           case 'KeyM': setPanel((p) => (p === 'missiles' ? null : 'missiles')); break
           case 'KeyJ': setPanel((p) => (p === 'stats' ? null : 'stats')); break
           case 'KeyX': updateSettings({ xray: !getSettings().xray }); break
-          case 'KeyH': setHidden((h) => !h); break
+          case 'KeyH': showHud(hudModes[(hudModes.findIndex((m) => m.mode === hudNow.current) + 1) % hudModes.length].mode); break
           case 'KeyZ': scene.inspectLaunch(); break
           case 'Minus': scene.changeFlySpeed(0.7); break
           case 'Equal': scene.changeFlySpeed(1.4); break
           case 'Enter': toggleFullscreen(); break
           case 'Escape':
             if (document.querySelector('[data-replay-panel]')) setPanel(null)
-            else if (hiddenNow.current) setHidden(false)
+            else if (hudNow.current !== 'full') showHud('full')
             else scene.selectLaunch(null)
             break
           default: return
@@ -368,7 +375,7 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
       window.removeEventListener('keyup', up)
       window.removeEventListener('blur', blur)
     }
-  }, [scene, pickPlayer, toggleFullscreen])
+  }, [scene, pickPlayer, toggleFullscreen, showHud])
 
   useEffect(() => {
     // The game's TV effect: black becomes 0.16 and white 0.75
@@ -380,10 +387,11 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
   // Name plates and buttons do not take the canvas' drags: only the parts that need the pointer have it
   return (
     <div className={cn('pointer-events-none absolute inset-0 flex flex-col', away && 'cursor-none')} data-observed={player}>
-      {!hidden && (
+      {hud !== 'none' && (settings.gameHud || hud === 'game') && <GameHud above={controls} onShow={setGameHud} />}
+      {hud !== 'none' && settings.tvSight && !gameHud && <TvSight />}
+      {hudChanges > 0 && <HudModeNote key={hudChanges} mode={hud} />}
+      {hud === 'full' && (
         <>
-          {settings.gameHud && <GameHud above={controls} onShow={setGameHud} />}
-          {settings.tvSight && !gameHud && <TvSight />}
           <div className="absolute inset-x-0 top-0 flex justify-center">
             <div className="flex flex-col items-center">
               <Scoreboard />

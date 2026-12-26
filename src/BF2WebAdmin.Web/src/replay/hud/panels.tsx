@@ -318,7 +318,7 @@ const keys: { title: string; rows: [string, string][] }[] = [
     title: 'Free camera',
     rows: [['W A S D', 'Fly where you look'], ['Q E', 'Down or up'], ['Shift, Alt', 'Faster, slower'], ['Wheel, − +', 'Flight speed'], ['Drag', 'Look around']],
   },
-  { title: 'Screen', rows: [['M', 'TV missiles'], ['H', 'Hide everything: only the game'], ['J', 'Statistics'], ['X', 'Silhouettes through terrain'], ['Z', "The selected missile's hit"], ['Enter', 'Full screen'], ['Esc', 'Close, or clear the missile'], ['?', 'These keys']] },
+  { title: 'Screen', rows: [['M', 'TV missiles'], ['H', 'Everything, only the game\'s HUD, or no HUD'], ['J', 'Statistics'], ['X', 'Silhouettes through terrain'], ['Z', "The selected missile's hit"], ['Enter', 'Full screen'], ['Esc', 'Close, or clear the missile'], ['?', 'These keys']] },
 ]
 
 export function HelpPanel({ onClose }: { onClose: () => void }) {

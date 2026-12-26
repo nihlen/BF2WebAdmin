@@ -13,6 +13,7 @@ import { settleFlights, settleReplay, steadyCamera } from './settle.ts'
 import { computeStats } from './stats.ts'
 import { indexAt, presentAt, samplePosition, sampleRotation, sampleVelocity } from './track.ts'
 import { cursorOf } from './tv-cursor.ts'
+import { Drag } from '../viewer/drag.ts'
 import type { PlayerTrack, Replay } from './types.ts'
 import { readUrlState, writeUrlState } from './url-state.ts'
 import { makePose, ReplayWorld } from './world.ts'
@@ -485,5 +486,58 @@ test('the TV cursor moves smoothly although the server steers in bursts', () => 
     const { x } = cursorOf(track, t)
     assert.ok(Math.abs(x - last) < 0.009, `${t}: ${x - last}`)
     last = x
+  }
+})
+
+test('a rotor turns with a pilot, runs on for a moment after a jump and stops in three seconds', () => {
+  const replay = createMockReplay()
+  const match = buildMatch(replay)
+  const world = new ReplayWorld(replay, match)
+  const pilot = replay.playerTracks.find((t) => t.id === 0)!
+  const i = pilot.ticks.findIndex((_, k) => k > 600 && pilot.life[k] !== 0 && pilot.seat[k] === 0)
+  const [root, tick] = [pilot.root[i], pilot.ticks[i]]
+  const track = world.vehicleAt(root, tick)!.track
+  assert.deepEqual(world.rotor(track, tick), { speed: 1, running: true })
+  // Out of it from here on, once standing and once flying
+  for (let k = i; k < pilot.ticks.length; k++) if (pilot.root[k] === root) pilot.seat[k] = 255
+  for (const flying of [false, true]) {
+    for (let k = 0; k < track.ticks.length; k++) track.pos.set([flying ? k : 0, 100, 0], k * 3)
+    const left = new ReplayWorld(replay, match)
+    const stops = tick - 1 + (flying ? 150 : 0)
+    assert.equal(left.rotor(track, stops).running, true)
+    assert.equal(left.rotor(track, stops + 2).running, false)
+    assert.ok(Math.abs(left.rotor(track, stops + 45).speed - 0.5) < 0.02)
+    assert.deepEqual(left.rotor(track, stops + 95), { speed: 0, running: false })
+  }
+  // Shot down, and a new one soon after
+  track.health[track.ticks.indexOf(tick + 1)] = 0
+  assert.deepEqual(new ReplayWorld(replay, match).rotor(track, tick + 20), { speed: 0, running: false })
+})
+
+test('a drag does not jump when the pointer is locked', () => {
+  const g = globalThis as unknown as Record<string, unknown>
+  const dom = { requestPointerLock: () => void (doc.pointerLockElement = dom) }
+  const doc = { pointerLockElement: null as unknown, addEventListener() {}, removeEventListener() {}, exitPointerLock: () => void (doc.pointerLockElement = null) }
+  g.document = doc
+  g.screen = { availWidth: 2000, availHeight: 1000 }
+  try {
+    const drag = new Drag(dom as unknown as HTMLElement, true)
+    const move = (timeStamp: number, clientX: number, movementX = 0) => drag.step({ timeStamp, clientX, clientY: 500, screenX: clientX, screenY: 500, movementX, movementY: 0, pointerType: 'mouse' } as PointerEvent).x
+    drag.start({ timeStamp: 0, clientX: 1600, clientY: 500 } as PointerEvent)
+    assert.equal(move(16, 1620), 20)
+    assert.equal(doc.pointerLockElement, null)
+    assert.equal(move(32, 1710), 90)
+    assert.equal(doc.pointerLockElement, dom)
+    // The move that was under way, measured from the middle of the window, then the real ones
+    assert.equal(move(48, 1710, 720), 90)
+    assert.equal(move(64, 1710, 85), 85)
+    assert.equal(move(80, 1710, -4), -4)
+    // Long after it a flick is a flick
+    assert.equal(move(600, 1710, 300), 300)
+    drag.end()
+    assert.equal(doc.pointerLockElement, null)
+  } finally {
+    delete g.document
+    delete g.screen
   }
 })

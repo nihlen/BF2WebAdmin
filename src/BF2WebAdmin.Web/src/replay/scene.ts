@@ -39,6 +39,7 @@ import { Ribbon, setRibbonResolution } from './ribbon'
 import { type Settings, withoutOverlays } from './settings'
 import { settleReplay } from './settle'
 import { TvCursors } from './tv-cursor'
+import { TvPicture } from './tv-picture'
 import { type Replay, TICK_RATE, type VehicleTrack } from './types'
 import { makePose, ReplayWorld } from './world'
 
@@ -115,6 +116,7 @@ export class ReplayScene {
   private models: Models | null = null
   private effects: Effects | null = null
   private flash: Flash | null = null
+  private readonly tvPicture = new TvPicture()
   private hitboxes: HitboxSet = new Map()
   private analysis: MissileAnalysis | null = null
   private readonly vehicles = new Map<VehicleTrack, VehicleView>()
@@ -599,6 +601,7 @@ export class ReplayScene {
 
   private render() {
     this.renderer.render(this.scene, this.camera)
+    if (this.frame.tv && this.settings.tvFilter) this.tvPicture.render(this.renderer, this.clock.playing)
   }
 
   /** A slow machine gets fewer pixels before it gets fewer frames */
@@ -1160,6 +1163,7 @@ export class ReplayScene {
     for (const trail of this.missileTrails.values()) trail.dispose()
     this.effects?.dispose()
     this.flash?.dispose()
+    this.tvPicture.dispose()
     this.arena?.dispose()
     this.models?.dispose()
     this.scene.environment?.dispose()

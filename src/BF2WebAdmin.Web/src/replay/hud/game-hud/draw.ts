@@ -1,41 +1,43 @@
 import { TICK_RATE } from '../../types'
-import { type Box, type Condition, css, type GameHudAssets, type HudNode } from './assets'
+import { type Box, type Condition, css, type GameHudAssets, type HeliHud, type HudNode } from './assets'
 import type { GameHudValues } from './values'
 
-// Draws the game's HUD on two canvases the size of the picture: `glow` is added to it (the cockpit's green light), `plain`
-// lies over it. Everything is laid out in the game's 800x600 and stretched to the picture, as the game does.
+// Draws the game's HUD on three canvases the size of the picture, one over the other. `under` is added to the picture (the
+// cockpit's green light), or lies over it in the TV view; `frame` is the TV's frame and marks, drawn once for a size: a
+// picture that large every frame takes Firefox 15 ms; `plain` has the bars at the bottom. Everything is laid out in the
+// game's 800x600 and stretched to the picture, as the game does.
 
 const LOW = 0.3
-const NOISE = 256
 const FEED_TICKS = 0.7 * TICK_RATE
 
 export class GameHudPainter {
   private readonly assets: GameHudAssets
-  private readonly glow: CanvasRenderingContext2D
+  private readonly under: CanvasRenderingContext2D
+  private readonly frame: CanvasRenderingContext2D
   private readonly plain: CanvasRenderingContext2D
-  private noise: HTMLCanvasElement | null = null
+  /** Whose TV `frame` holds, and in what size */
+  private framed: { heli: HeliHud; size: string } | null = null
   private clean = true
 
-  constructor(assets: GameHudAssets, glow: HTMLCanvasElement, plain: HTMLCanvasElement) {
+  constructor(assets: GameHudAssets, under: HTMLCanvasElement, frame: HTMLCanvasElement, plain: HTMLCanvasElement) {
     this.assets = assets
-    this.glow = glow.getContext('2d')!
+    this.under = under.getContext('2d')!
+    this.frame = frame.getContext('2d')!
     this.plain = plain.getContext('2d')!
   }
 
   clear() {
     if (this.clean) return
-    for (const c of [this.glow, this.plain]) {
+    for (const c of [this.under, this.plain]) {
       c.resetTransform()
       c.clearRect(0, 0, c.canvas.width, c.canvas.height)
     }
+    this.frame.canvas.style.visibility = 'hidden'
     this.clean = true
   }
 
-  /**
-   * width and height: the picture's, in CSS pixels; bottom: how far above its lower edge the bars' block ends;
-   * scan: the TV picture is black and white
-   */
-  draw(values: GameHudValues, tick: number, width: number, height: number, ratio: number, bottom: number, scan: boolean) {
+  /** width and height: the picture's, in CSS pixels; bottom: how far above its lower edge the bars' block ends */
+  draw(values: GameHudValues, tick: number, width: number, height: number, ratio: number, bottom: number) {
     this.clear()
     this.clean = false
     const { layout } = this.assets
@@ -49,20 +51,30 @@ export class GameHudPainter {
     const sy = (h / layout.size[1]) * ratio
     const place = (c: CanvasRenderingContext2D, dx = 0, dy = 0) => {
       c.setTransform(sx, 0, 0, sy, x * ratio + dx * sx, y * ratio + dy * sy)
-      c.globalCompositeOperation = c === this.glow ? 'lighter' : 'source-over'
     }
-    place(this.glow)
-    place(this.plain)
+    const tv = values.part === 'tv'
+    this.under.canvas.style.mixBlendMode = tv ? 'normal' : 'plus-lighter'
+    this.under.globalCompositeOperation = tv ? 'source-over' : 'lighter'
+    place(this.under)
     if (values.part === 'tv') {
-      if (scan) this.scan(tick, width * ratio, height * ratio, sx, sy)
-      place(this.plain)
-      if (w < width || h < height) this.surround(x, y, w, h, ratio)
-      place(this.plain)
+      const { canvas } = this.frame
+      canvas.style.visibility = 'visible'
+      const size = `${width} ${height} ${ratio}`
+      if (heli !== this.framed?.heli || size !== this.framed.size) {
+        this.framed = { heli, size }
+        // This clears it too
+        canvas.width = this.plain.canvas.width
+        canvas.height = this.plain.canvas.height
+        if (w < width || h < height) this.surround(x, y, w, h, ratio)
+        place(this.frame)
+        for (const node of heli.tv) if (fixed(node)) this.node(this.frame, node, values, tick, null)
+      }
       // The cursor moves over the whole picture, in shares of its height
       const { cursor } = values
       const at: [number, number] | null = cursor && [layout.size[0] / 2 + (cursor.x * height * ratio) / sx, layout.size[1] / 2 + (cursor.y * height * ratio) / sy]
-      for (const node of heli.tv) this.node(this.plain, node, values, tick, at)
-    } else for (const node of heli[values.part]) this.node(this.glow, node, values, tick, null)
+      // Below the frame, which covers the cursor at the edge; all else here is black, in any order
+      for (const node of heli.tv) if (!fixed(node)) this.node(this.under, node, values, tick, at)
+    } else for (const node of heli[values.part]) this.node(this.under, node, values, tick, null)
 
     // The bars at the bottom keep their size and place, over the player's controls
     const lift = (y + h - height + bottom) / (sy / ratio)
@@ -178,24 +190,10 @@ export class GameHudPainter {
     }
   }
 
-  /** The TV picture's grain, which jumps every tick. Its grey is the canvas' filter (pages/replay.tsx) */
-  private scan(tick: number, width: number, height: number, sx: number, sy: number) {
-    const c = this.plain
-    this.noise ??= makeNoise()
-    c.resetTransform()
-    c.globalAlpha = 1
-    const [w, h] = [NOISE * 1.4 * sx, NOISE * sy]
-    const jump = (n: number) => (Math.sin(Math.floor(tick) * n) * 43758.5453) % 1
-    const [ox, oy] = [Math.abs(jump(12.9898)) * w, Math.abs(jump(78.233)) * h]
-    for (let y = -oy; y < height; y += h) for (let x = -ox; x < width; x += w) c.drawImage(this.noise, x, y, w, h)
-  }
-
   /** Around a frame narrower or lower than the picture it is dark */
   private surround(x: number, y: number, w: number, h: number, ratio: number) {
-    const c = this.plain
+    const c = this.frame
     const { width, height } = c.canvas
-    c.resetTransform()
-    c.globalAlpha = 1
     c.fillStyle = '#000'
     // A pixel into the frame, which is dark at its edge: no line of the picture shows between them
     const [left, top, right, bottom] = [Math.ceil(x * ratio) + 1, Math.ceil(y * ratio) + 1, Math.floor((x + w) * ratio) - 1, Math.floor((y + h) * ratio) - 1]
@@ -205,6 +203,9 @@ export class GameHudPainter {
     c.fillRect(right, top, width - right, bottom - top)
   }
 }
+
+/** Looks the same all the time */
+const fixed = (node: HudNode) => node.k === 'pic' && !node.when && !node.bank
 
 function holds(condition: Condition, { weapon, missile }: GameHudValues, tick: number) {
   switch (condition) {
@@ -218,21 +219,4 @@ function holds(condition: Condition, { weapon, missile }: GameHudValues, tick: n
     // It blinks
     case 'feed': return missile && Math.floor(tick / FEED_TICKS) % 2 === 0
   }
-}
-
-/** Grain as black and white of different strength, a little longer than high */
-function makeNoise() {
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = NOISE
-  const c = canvas.getContext('2d')!
-  const image = c.createImageData(NOISE, NOISE)
-  let seed = 1
-  for (let i = 0; i < NOISE * NOISE; i++) {
-    seed = (seed * 48271) % 2147483647
-    const value = (seed / 2147483647) * 2 - 1
-    image.data.fill(value > 0 ? 255 : 0, i * 4, i * 4 + 3)
-    image.data[i * 4 + 3] = Math.abs(value) * 16
-  }
-  c.putImageData(image, 0, 0)
-  return canvas
 }

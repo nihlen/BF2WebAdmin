@@ -312,8 +312,6 @@ const BARREL_UP = MathUtils.degToRad(12)
 // Turns a second
 const MAIN_SPEED = 4.8 * Math.PI * 2
 const TAIL_SPEED = 21 * Math.PI * 2
-/** Slower than this fraction of real time the blades are drawn; faster, the game's blur disc (blades would strobe) */
-const BLADES_BELOW = 0.3
 
 /** The turret's yaw and the barrel's pitch for an aim in the helicopter's frame, as far as they turn */
 const gunYaw = (aim: Vector3) => MathUtils.clamp(Math.atan2(-aim.x, -aim.z), -TURRET_YAW, TURRET_YAW)
@@ -344,8 +342,6 @@ class ArenaHeli implements HeliModel {
   private readonly crew = [true, true]
   private mainAngle = Math.random() * 6
   private tailAngle = 0
-  private lastUpdate = 0
-  private rate = 1
 
   constructor(template: string, shared: Shared) {
     this.short = template.replace('ahe_', '')
@@ -538,14 +534,8 @@ class ArenaHeli implements HeliModel {
   }
 
   update(dt: number) {
-    const now = performance.now()
-    const real = (now - this.lastUpdate) / 1000
-    this.lastUpdate = now
-    // How fast the replay runs, smoothed: which rotor to draw. A seek is not a speed
-    if (real > 0 && real < 0.5) {
-      this.rate += (MathUtils.clamp(dt / real, -8, 8) - this.rate) * (dt === 0 ? 1 : 0.2)
-    }
-    const blades = !this.running || this.rotorSpeed < 0.5 || Math.abs(this.rate) < BLADES_BELOW
+    // The game's blur disc while the engine runs, at any speed of the replay and when it is paused
+    const blades = !this.running || this.rotorSpeed < 0.5
     if (blades !== this.blades) {
       this.blades = blades
       this.show()

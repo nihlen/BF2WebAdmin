@@ -416,19 +416,6 @@ function Hud({ id, onReload }: { id: string; onReload: () => void }) {
     }
   }, [scene, pickPlayer, toggleFullscreen, showHud, close, toggle])
 
-  useEffect(() => {
-    // The game's TV effect: black becomes 0.16 and white 0.75. On the very frame the picture changes, which the HUD's state
-    // is up to a twelfth of a second behind
-    const frame = () => {
-      const filter = scene.view.tv && settings.tvFilter ? 'grayscale(1) contrast(0.65) brightness(0.91)' : ''
-      if (filter !== shown) scene.canvas.style.filter = shown = filter
-    }
-    let shown: string | null = null
-    frame()
-    scene.onFrame.add(frame)
-    return () => void scene.onFrame.delete(frame)
-  }, [scene, settings.tvFilter])
-
   const away = settings.autoHide && idle && playing && !panel && !menu
   // Name plates and buttons do not take the canvas' drags: only the parts that need the pointer have it
   return (

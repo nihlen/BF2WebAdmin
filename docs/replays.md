@@ -183,7 +183,8 @@ rounds there is no score.
 and marks are gone too. `Esc` brings everything back.
 
 A helicopter's rotor turns when it has a pilot, and stops as the game's does (`ReplayWorld.rotor`, from `EngineBase.cpp` and
-`Rotor.cpp`): the recording has no engine state, but who sits where.
+`Rotor.cpp`): the recording has no engine state, but who sits where. While it turns the game's blur disc is drawn, also
+when the replay is paused or slow: the blades' angle is not recorded.
 
 In a player's own picture (pilot, gunner, TV launcher and TV missile) the player draws the game's own HUD
 (`src/replay/hud/game-hud`, setting "Battlefield 2 HUD in first person") from files `tools/arena-hud` makes, under
@@ -192,6 +193,9 @@ recorded. Not recorded, and worked out: torque (an estimate from climb and tilt)
 recorded shots since the helicopter was new or the round began), and the soldier's health (full while they live). The
 speed is in real km/h, where the game shows ten times the metres a second. The game's minimap and tickets are left out:
 the player has its own.
+
+The TV picture's black and white and its grain are drawn in WebGL (`tv-picture.ts`), so a clip and a saved picture have
+them too. As a CSS filter with the grain on the HUD's canvas they took Firefox down to 12 frames a second at 2560x1280.
 
 ## The arena assets
 

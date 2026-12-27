@@ -529,11 +529,37 @@ test('a TV launch goes from the launcher to the missile, although the server has
     if (bot) for (let t = from; t <= track.ticks[track.ticks.length - 1]; t++) put(t, [1.29, -0.27, 1.16])
     for (const t of [from + 2, from + 3]) put(t, [0, 0.57, 3.03])
     const rigs = new Rigs()
-    const c = { world: new ReplayWorld(replay, match), dt: 1 / 60, jumped: false, width: 1600, height: 900, fov: 63, seaLevel: 0, heightAt: () => -100, blockedAt: () => Infinity, killerOf: () => null, user: { yaw: 0, pitch: 0, zoom: 1 } as OrbitInput }
+    const c = { world: new ReplayWorld(replay, buildMatch(replay)), dt: 1 / 60, jumped: false, width: 1600, height: 900, fov: 63, seaLevel: 0, heightAt: () => -100, blockedAt: () => Infinity, killerOf: () => null, user: { yaw: 0, pitch: 0, zoom: 1 } as OrbitInput }
     for (let tick = from - 4; tick < from + 20; tick += 0.5) {
       const frame = makeFrame()
       assert.ok(rigs.pov(track.owner, { ...c, tick }, frame))
       assert.equal(frame.label, tick < from ? 'TV launcher' : bot ? 'TV missile (inferred)' : 'TV missile', `${bot ? 'bot' : 'player'}, tick ${tick - from}`)
+    }
+  }
+})
+
+test('a gunner who left their TV missile does not get back on it: the launcher shows its own picture while it flies on', () => {
+  for (const rode of [0, 12]) {
+    const replay = createMockReplay()
+    const { track } = buildMatch(replay).launches.find((l) => l.kind === 'tv' && l.track && l.track.ticks.length > 40)!
+    const [from, last] = [track!.ticks[0], track!.ticks[track!.ticks.length - 1]]
+    const aim = replay.aims.find((x) => x.player === track!.owner)!
+    // Off the missile (or never on it), in the seat, then in the launcher again
+    for (let t = from + rode; t <= last; t++) {
+      const i = aim.ticks.indexOf(t)
+      aim.relative[i] = 1
+      aim.camPos.set(t < from + 25 ? [0, 0.57, 3.03] : [1.29, -0.27, 1.16], i * 3)
+    }
+    const match = buildMatch(replay)
+    assert.equal(match.launches.find((l) => l.track === track)!.left, rode ? from + rode - 1 : -1)
+    const rigs = new Rigs()
+    const c = { world: new ReplayWorld(replay, match), dt: 1 / 60, jumped: false, width: 1600, height: 900, fov: 63, seaLevel: 0, heightAt: () => -100, blockedAt: () => Infinity, killerOf: () => null, user: { yaw: 0, pitch: 0, zoom: 1 } as OrbitInput }
+    for (let tick = from; tick < last; tick += 0.5) {
+      const frame = makeFrame()
+      assert.ok(rigs.pov(track!.owner, { ...c, tick }, frame))
+      const at = tick - from
+      assert.equal(frame.label, at < rode ? 'TV missile' : at < 25 ? 'Gunner' : 'TV launcher', `rode ${rode}, tick ${at}`)
+      assert.equal(frame.riding !== null, at < rode)
     }
   }
 })

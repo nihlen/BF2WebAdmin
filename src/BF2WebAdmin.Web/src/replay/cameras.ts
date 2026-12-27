@@ -19,7 +19,7 @@ import {
 } from '../viewer/cameras.ts'
 import { forwardOf } from '../viewer/coords.ts'
 import { Drag } from '../viewer/drag.ts'
-import { hitTarget, type Launch, launchKeyTick } from './match.ts'
+import { hitTarget, isTv, type Launch, launchKeyTick } from './match.ts'
 import { indexAt } from './track.ts'
 import { type ProjectileTrack, TICK_RATE } from './types.ts'
 import { type PlayerSample, type Pose, makePose, type ReplayWorld } from './world.ts'
@@ -190,6 +190,10 @@ const VERSUS_VIEWS = [0.16, 0.34, 0.55, 0.85].flatMap((pitch) => [0, Math.PI, 0.
 /** And the camera at an impact, across the missile's path */
 const IMPACT_VIEWS = [0.24, 0.5, 0.9].flatMap((pitch) => [1.15, -1.15, 1.9, -1.9, 0.6, -0.6].map((yaw) => ({ yaw, pitch })))
 
+/** Beside the seat, where the TV launcher's camera is; one that rides on the missile is soon far from the helicopter */
+const besideSeat = (camera: Pose, vehicle: Pose) =>
+  camera.position.distanceTo(vehicle.position) < 6 && Math.abs(v.copy(camera.position).sub(vehicle.position).applyQuaternion(b.quaternion.copy(vehicle.quaternion).invert()).x) > 0.9
+
 const yawOf = (direction: Vector3) => Math.atan2(-direction.x, -direction.z)
 
 /** The offset from a subject for a yaw (0: south of it, looking north) and a pitch above it */
@@ -235,7 +239,7 @@ export class Rigs {
   private topHeight = 0
   private topValid = false
   private povKey = ''
-  private readonly launches = new WeakMap<ProjectileTrack, { rides: boolean; view: number }>()
+  private readonly launches = new WeakMap<ProjectileTrack, { inLauncher: boolean; view: number }>()
   /** How much of its distance a following camera keeps, so that no wall is between it and the helicopter */
   private pull = 1
   private blockedFor = 0
@@ -590,17 +594,16 @@ export class Rigs {
     return true
   }
 
-  /** Whether the camera of a TV missile's gunner rides on it once the launch is over, and in which view */
+  /** Where a TV missile's gunner has the camera once the launch is over: in the launcher as a bot's, and in which view */
   private settled(player: number, track: ProjectileTrack, { world }: RigContext) {
     let settled = this.launches.get(track)
     if (!settled) {
       const last = track.ticks.length - 1
       const i = Math.min(LAUNCH_TICKS, last)
-      const [camera, missile] = [makePose(), makePose()]
+      const [camera, seat] = [makePose(), makePose()]
       const aim = world.aim(player, track.ticks[i], camera, makePose())
-      world.pose(track, i, track.ticks[i], missile)
-      const rides = !!aim?.camera && camera.position.distanceTo(missile.position) < 8
-      settled = { rides, view: world.playerAt(player, track.ticks[i])?.view ?? 1 }
+      const at = world.playerPose(player, track.ticks[i], seat)
+      settled = { inLauncher: !!aim?.camera && !!at?.vehicle && besideSeat(camera, seat), view: world.playerAt(player, track.ticks[i])?.view ?? 1 }
       this.launches.set(track, settled)
     }
     return settled
@@ -621,31 +624,25 @@ export class Rigs {
     if (!aim?.camera) return null
     const template = at.vehicle?.template ?? ''
     const gunner = p.seat === 1 && isHelicopter(template)
-    const localX = Math.abs(v.copy(camera.position).sub(a.position).applyQuaternion(b.quaternion.copy(a.quaternion).invert()).x)
-    // Beside the seat; one that rides on the missile is soon far from the helicopter
-    const inLauncher = gunner && localX > 0.9 && camera.position.distanceTo(a.position) < 6
+    const inLauncher = gunner && besideSeat(camera, a)
 
-    // Their TV missile's camera: the camera object rides on it. Bot gunners stay in the launcher's camera on the server
-    // while the missile flies, although a client switches to it: then the missile's camera is worked out from its flight
+    // Their TV missile's camera: the camera object rides on it until they leave it, and there is no way back onto it:
+    // in the launcher again they see the launcher's picture while the missile flies on. Bot gunners stay in the
+    // launcher's camera on the server from the launch on, although a client switches to the missile: then its camera is
+    // worked out from its flight
     let missile: { inferred: boolean; track: ProjectileTrack } | null = null
     let view = inside ? 1 : p.view
-    if (gunner || camera.position.distanceTo(a.position) > 6) {
-      for (const flight of world.flightsAt(tick)) {
-        const { track } = flight
-        if (track.owner !== player || !/tv$/i.test(track.template)) continue
-        const pose = makePose()
-        world.pose(track, flight.i, tick, pose)
-        if (gunner && tick - track.ticks[0] < LAUNCH_TICKS) {
-          // The server's camera moves between the launcher, the seat and the missile in these ticks: what it settles on
-          const settled = this.settled(player, track, c)
-          missile = { inferred: !settled.rides, track }
-          if (settled.rides) {
-            camera.position.copy(pose.position)
-            camera.quaternion.copy(pose.quaternion)
-          }
-          if (!inside) view = settled.view
-        } else if (inLauncher || (camera.position.distanceTo(a.position) > 6 && pose.position.distanceTo(camera.position) < 8)) missile = { inferred: inLauncher, track }
-      }
+    for (const { track, i } of world.flightsAt(tick)) {
+      if (track.owner !== player || !isTv(track.template)) continue
+      const launching = tick - track.ticks[0] < LAUNCH_TICKS
+      const left = world.launchOf(track)?.left ?? -1
+      const rides = tick < left + 1
+      if (!rides && (left >= 0 || !gunner || !(launching || inLauncher) || !this.settled(player, track, c).inLauncher)) continue
+      missile = { inferred: !rides, track }
+      // The server's camera moves between the launcher, the seat and the missile in these ticks: what it settles on
+      if (!launching) continue
+      if (rides) world.pose(track, i, tick, camera)
+      if (!inside) view = this.settled(player, track, c).view
     }
     const key = `${player}:${p.root}:${view}:${missile ? (missile.inferred ? 'inferred' : 'tv') : ''}`
     if (key !== this.povKey || c.jumped) {

@@ -76,6 +76,8 @@ type VehicleView = {
   hitbox: HitboxModel | null
   plate: Plate | null
   highlight: boolean
+  /** The team its colours are of */
+  team: number
   health: number
 }
 
@@ -765,11 +767,12 @@ export class ReplayScene {
     return flying.findLast((l) => l.owner === player) ?? flying.at(-1) ?? null
   }
 
-  /** The missile the Auto view is on: the one in the air of the player's crew, a moment longer when it hits */
+  /** The missile the Auto view is on: the one in the air of the player's crew until its gunner leaves it, a moment longer when it hits */
   private rideFor(player: number) {
     const { tick } = this.clock
     const crew = crewIndexOf(this.replay, this.match.crews, player, tick)
-    return this.match.launches.findLast((l) => l.kind === 'tv' && (l.owner === player || (crew !== null && l.crew === crew)) && tick >= l.start && tick <= rideEnd(l) + (hitTarget(l) ? 0.3 * TICK_RATE : 0)) ?? null
+    const until = (l: Launch) => (hitTarget(l) ? l.end + 0.3 * TICK_RATE : l.left < 0 ? rideEnd(l) : Math.min(rideEnd(l), l.left + 1))
+    return this.match.launches.findLast((l) => l.kind === 'tv' && (l.owner === player || (crew !== null && l.crew === crew)) && tick >= l.start && tick <= until(l)) ?? null
   }
 
   private shownMode: CameraMode = 'versus'
@@ -866,6 +869,16 @@ export class ReplayScene {
       this.world.pose(track, i, tick, _pose)
       const attack = isAttackHeli(track.template)
       const object = view.heli?.group ?? view.box!
+      // It is used by the other crew once the teams swap; empty it keeps the colours it has
+      const team = track.team[i]
+      if (team > 0 && team !== view.team) {
+        view.team = team
+        const color = teamColor(team)
+        if (view.trail) view.trail.color = color
+        if (view.aim) view.aim.color = color
+        view.plate?.root.style.setProperty('--team', color)
+        if (view.highlight) view.heli?.setHighlight(color)
+      }
       object.position.copy(_pose.position)
       object.quaternion.copy(_pose.quaternion)
       const own = inside?.root === track.id
@@ -882,7 +895,7 @@ export class ReplayScene {
         const highlight = settings.xray && !own && !this.frame.tv && crew.length > 0
         if (highlight !== view.highlight) {
           view.highlight = highlight
-          view.heli.setHighlight(highlight ? teamColor(track.team[i]) : null)
+          view.heli.setHighlight(highlight ? teamColor(view.team) : null)
         }
         const gunner = attack ? crew.find((p) => p.seat === 1) : undefined
         const aim = gunner ? this.world.aim(gunner.id, tick, _pose2, _aim) : null
@@ -934,7 +947,8 @@ export class ReplayScene {
 
   private addVehicle(track: VehicleTrack, models: Models): VehicleView {
     // Neutral until its first crew gets in
-    const color = teamColor(track.team.find((team) => team > 0) ?? 0)
+    const team = track.team.find((t) => t > 0) ?? 0
+    const color = teamColor(team)
     const attack = isAttackHeli(track.template)
     const heli = attack ? models.heli(track.template.toLowerCase()) : null
     const box = heli ? null : new Mesh(new BoxGeometry(2.6, 1.9, 5.2), new MeshLambertMaterial({ color: new Color('#8b8b7a').lerp(new Color(color), 0.4) }))
@@ -942,7 +956,7 @@ export class ReplayScene {
     const trail = attack ? new Ribbon(color, TRAIL_POINTS, { width: 3, opacity: 0.75, fade: 1 }) : null
     const aim = attack ? new Ribbon(color, 3, { width: 1.6, opacity: 0.65, fade: 1 }) : null
     for (const r of [trail, aim]) if (r) this.scene.add(r.mesh)
-    const view: VehicleView = { track, heli, box, trail, aim, hitbox: null, plate: attack ? this.addPlate(color) : null, highlight: false, health: 1 }
+    const view: VehicleView = { track, heli, box, trail, aim, hitbox: null, plate: attack ? this.addPlate(color) : null, highlight: false, team, health: 1 }
     this.vehicles.set(track, view)
     return view
   }

@@ -177,6 +177,11 @@ Both leave a miss 0.6 s after it has passed its target, or, when it came near no
 (`rideEnd` in `src/replay/match.ts`); the Director then goes to the helicopter that got away, and never spends more than
 2.4 s on a missile that comes near nobody.
 
+A gunner can leave their missile while it flies, but never get back on it: in the launcher again they see the launcher's
+picture. `Launch.left` is the last tick their recorded camera was on it; the player's view shows the missile up to there,
+and Auto too unless it hits. A bot's camera stays in the launcher on the server (`left` is -1), so its missile's picture is
+worked out from the flight.
+
 A TV missile's explosion whitens the picture (`src/replay/flash.ts`): fully for the gunner who
 steers it, less with the distance for a camera near it.
 

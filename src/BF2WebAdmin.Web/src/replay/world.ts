@@ -1,6 +1,6 @@
 import { MathUtils, Quaternion, Vector3 } from 'three'
 import { rotToQuaternion } from '../viewer/coords.ts'
-import { type CrewMember, isAttackHeli, type Match, memberId, playerById, playerKey, roundIndexAt } from './match.ts'
+import { type CrewMember, isAttackHeli, type Launch, type Match, memberId, playerById, playerKey, roundIndexAt } from './match.ts'
 import { wreckEnd } from './settle.ts'
 import { indexAt, MAX_GAP, presentAt, samplePosition, sampleRotation, sampleVelocity } from './track.ts'
 import { type AimTrack, type PlayerTrack, type ProjectileTrack, type Replay, TICK_RATE, type VehicleTrack } from './types.ts'
@@ -53,6 +53,7 @@ export class ReplayWorld {
   /** Every flight by its first tick, and the longest: what flies at a tick is found from there */
   private readonly flights: ProjectileTrack[]
   private readonly longestFlight: number
+  private readonly launches: Map<ProjectileTrack, Launch>
 
   constructor(replay: Replay, match: Match) {
     this.replay = replay
@@ -60,6 +61,7 @@ export class ReplayWorld {
     this.vehicles = group(replay.vehicles, (v) => v.id)
     this.players = group(replay.playerTracks, (p) => p.id)
     this.aims = group(replay.aims, (a) => a.player)
+    this.launches = new Map(match.launches.flatMap((l) => (l.track ? [[l.track, l] as const] : [])))
     this.flights = replay.projectiles.filter((p) => p.ticks.length).sort((a, b) => a.ticks[0] - b.ticks[0])
     this.longestFlight = this.flights.reduce((n, p) => Math.max(n, p.ticks[p.ticks.length - 1] - p.ticks[0]), 0)
   }
@@ -190,6 +192,10 @@ export class ReplayWorld {
     samplePosition(ticks, pos, i, tick, out.position, maxStep)
     if (tick <= ticks[i]) rotToQuaternion([rot[i * 3], rot[i * 3 + 1], rot[i * 3 + 2]], out.quaternion)
     else sampleRotation(ticks, rot, i, tick, out.quaternion, _q)
+  }
+
+  launchOf(track: ProjectileTrack) {
+    return this.launches.get(track) ?? null
   }
 
   /** The tracked projectiles in the air */

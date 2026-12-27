@@ -69,6 +69,8 @@ export type Launch = {
   /** The last tick of its flight */
   end: number
   owner: number
+  /** The last tick its gunner's camera was on it: they can leave it, never get back on it. -1: never, as a bot's */
+  left: number
   crew: CrewIndex | null
   round: number
   track: ProjectileTrack | null
@@ -315,6 +317,7 @@ export function buildMatch(replay: Replay): Match {
       start,
       end,
       owner,
+      left: track && isTv(template) ? lastRidden(replay, track) : -1,
       crew,
       round: roundAt(start),
       track,
@@ -449,6 +452,20 @@ export function rideEnd(l: Launch) {
     if (l.end - turned > 0.6 * TICK_RATE) until = turned + 0.25 * TICK_RATE
   }
   return Math.round(Math.min(Math.max(until, l.start + 1.2 * TICK_RATE), l.end))
+}
+
+/** The camera of a gunner on their missile is this far from the helicopter, metres: in the launcher it is beside the seat */
+const OFF_SEAT = 6
+
+function lastRidden(replay: Replay, { owner, ticks }: ProjectileTrack) {
+  const [first, last] = [ticks[0], ticks[ticks.length - 1]]
+  for (const aim of replay.aims) {
+    if (aim.player !== owner) continue
+    for (let i = indexAt(aim.ticks, last); i >= 0 && aim.ticks[i] >= first; i--) {
+      if (aim.relative[i] === 1 && aim.flags[i] & 1 && Math.hypot(aim.camPos[i * 3], aim.camPos[i * 3 + 1], aim.camPos[i * 3 + 2]) > OFF_SEAT) return aim.ticks[i]
+    }
+  }
+  return -1
 }
 
 /** The tick a launch is about: its hit, or its closest approach, or where it ended */

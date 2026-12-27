@@ -16,7 +16,7 @@ import {
   OneMinusSrcAlphaFactor,
   SRGBColorSpace,
   ShaderMaterial,
-  Vector2,
+  Vector4,
   Vector3,
   type Camera,
   type Fog,
@@ -202,9 +202,9 @@ export class SpriteBatch {
     this.mesh = new Mesh(geometry, material)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 10
-    const size = new Vector2()
+    const viewport = new Vector4()
     this.mesh.onBeforeRender = (renderer: WebGLRenderer, scene: Scene, camera: Camera) => {
-      const height = renderer.getRenderTarget()?.height ?? renderer.getDrawingBufferSize(size).y
+      const height = renderer.getCurrentViewport(viewport).w
       const u = material.uniforms
       u.uPixel.value = (2 * camera.projectionMatrixInverse.elements[5]) / height
       const e = camera.matrixWorldInverse.elements

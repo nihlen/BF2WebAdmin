@@ -20,7 +20,7 @@ import {
   ShaderMaterial,
   SphereGeometry,
   Texture,
-  Vector2,
+  Vector4,
   Vector3,
   type ColorRepresentation,
   type Material,
@@ -284,7 +284,7 @@ void main() {
   #include <colorspace_fragment>
 }`
 
-const _size = new Vector2()
+const _viewport = new Vector4()
 
 function outlineMaterial(silhouette: boolean) {
   return new ShaderMaterial({
@@ -381,9 +381,9 @@ class ArenaHeli implements HeliModel {
           overlay.renderOrder = 20
           overlay.visible = false
           overlay.onBeforeRender = (renderer, _scene, camera) => {
-            renderer.getDrawingBufferSize(_size)
+            renderer.getCurrentViewport(_viewport)
             const pixels = OUTLINE_PIXELS * renderer.getPixelRatio()
-            material.uniforms.uGrow.value = ((2 * pixels) / _size.y) * camera.projectionMatrixInverse.elements[5]
+            material.uniforms.uGrow.value = ((2 * pixels) / _viewport.w) * camera.projectionMatrixInverse.elements[5]
             material.uniformsNeedUpdate = true
           }
           this.overlays.push(overlay)
@@ -574,12 +574,14 @@ class TextureSet {
   private readonly textures = new Map<string, Texture>()
   private readonly loading = new Map<string, Promise<void>>()
   private readonly fetchFile: (name: string) => Promise<Blob>
+  private readonly onLoaded: () => void
   private readonly renderer: WebGLRenderer
   private disposed = false
 
-  constructor(renderer: WebGLRenderer, fetchFile: (name: string) => Promise<Blob>) {
+  constructor(renderer: WebGLRenderer, fetchFile: (name: string) => Promise<Blob>, onLoaded: () => void) {
     this.renderer = renderer
     this.fetchFile = fetchFile
+    this.onLoaded = onLoaded
   }
 
   get(name: string) {
@@ -605,6 +607,7 @@ class TextureSet {
         texture.needsUpdate = true
         // Uploaded now rather than in the frame that first shows it
         this.renderer.initTexture(texture)
+        this.onLoaded()
       })
     this.loading.set(name, promise)
     return promise
@@ -651,11 +654,11 @@ const FIRST = ['ah1z', 'z10'].flatMap((h) => ['c', 'n', 'r', 'cockpit', 'crew', 
 
 /**
  * Loads the arena models, or the live viewer's when they are missing. onProgress counts bytes. Rejects only when the
- * signal aborts
+ * signal aborts. onTexture: one has come, also after the models are there
  */
-export async function loadModels(renderer: WebGLRenderer, onProgress: (loaded: number, total: number) => void, signal: AbortSignal): Promise<Models> {
+export async function loadModels(renderer: WebGLRenderer, onProgress: (loaded: number, total: number) => void, signal: AbortSignal, onTexture: () => void): Promise<Models> {
   try {
-    return await loadArena(renderer, onProgress, signal)
+    return await loadArena(renderer, onProgress, signal, onTexture)
   } catch (e) {
     signal.throwIfAborted()
     console.warn('[replay] arena models not available, using the live viewer\'s', e)
@@ -663,7 +666,7 @@ export async function loadModels(renderer: WebGLRenderer, onProgress: (loaded: n
   }
 }
 
-async function loadArena(renderer: WebGLRenderer, onProgress: (loaded: number, total: number) => void, signal: AbortSignal): Promise<Models> {
+async function loadArena(renderer: WebGLRenderer, onProgress: (loaded: number, total: number) => void, signal: AbortSignal, onTexture: () => void): Promise<Models> {
   const base = `${viewerAssets()}/arena/models`
   const json = async <T>(name: string) => {
     const response = await fetch(`${base}/${name}`, { signal })
@@ -683,7 +686,7 @@ async function loadArena(renderer: WebGLRenderer, onProgress: (loaded: number, t
     return blob
   }
 
-  const textures = new TextureSet(renderer, fetchFile)
+  const textures = new TextureSet(renderer, fetchFile, onTexture)
   const draco = new DRACOLoader().setDecoderPath(DRACO)
   try {
     const [info, atlas, gltf] = await Promise.all([

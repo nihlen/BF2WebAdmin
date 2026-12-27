@@ -7,9 +7,10 @@ import { GameHudReader } from './values'
 /**
  * Battlefield 2's own HUD in a player's own picture: the pilot's and the gunner's instruments, the TV launcher and the TV
  * missile. Drawn on canvases every frame, not by React; onShow tells when it comes and goes. Without its files
- * (tools/arena-hud) nothing is drawn. `above`: the controls its bars stay clear of.
+ * (tools/arena-hud) nothing is drawn. `above`: the controls its bars stay clear of. `inset`: for the second picture of the
+ * Team's view, in the element that is over it, instead of the large one.
  */
-export function GameHud({ above, onShow }: { above: RefObject<HTMLElement | null>; onShow: (shown: boolean) => void }) {
+export function GameHud({ above, onShow, inset = false }: { above?: RefObject<HTMLElement | null>; onShow?: (shown: boolean) => void; inset?: boolean }) {
   const scene = useScene()
   const under = useRef<HTMLCanvasElement>(null)
   const frame = useRef<HTMLCanvasElement>(null)
@@ -31,29 +32,35 @@ export function GameHud({ above, onShow }: { above: RefObject<HTMLElement | null
     let shown = false
     let drawn = ''
     const draw = (tick: number) => {
-      const { clientWidth: width, clientHeight: height } = scene.canvas
-      const bottom = above.current?.offsetHeight ?? 0
+      const second = scene.inset
+      const picture = inset ? second : scene.picture
+      const { width, height } = inset ? (second?.box ?? { width: 0, height: 0 }) : { width: scene.canvas.clientWidth, height: scene.canvas.clientHeight }
+      const hole = inset ? null : (second?.box ?? null)
+      const bottom = above?.current?.offsetHeight ?? 0
       const ratio = Math.min(devicePixelRatio, 2)
-      const { inside, tv, label } = scene.view
-      const key = `${tick} ${scene.observedId} ${label} ${inside?.root} ${tv} ${width} ${height} ${ratio} ${bottom}`
+      const { inside, tv, label } = picture?.frame ?? {}
+      const key = `${tick} ${picture?.player} ${label} ${inside?.root} ${tv} ${width} ${height} ${ratio} ${bottom} ${hole && Object.values(hole).join()}`
       if (key === drawn) return
       drawn = key
-      const values = reader.read(tick)
+      const values = picture && reader.read(tick, picture)
       for (const canvas of canvases as HTMLCanvasElement[]) {
         // A new size clears the canvas
         if (canvas.width !== Math.round(width * ratio)) canvas.width = Math.round(width * ratio)
         if (canvas.height !== Math.round(height * ratio)) canvas.height = Math.round(height * ratio)
       }
-      if (values) painter.draw(values, tick, width, height, ratio, bottom)
+      if (values) painter.draw(values, tick, width, height, ratio, bottom, hole)
       else painter.clear()
-      if (shown !== (values !== null)) onShow((shown = values !== null))
+      if (shown !== (values !== null)) {
+        shown = values !== null
+        onShow?.(shown)
+      }
     }
     scene.onFrame.add(draw)
     return () => {
       scene.onFrame.delete(draw)
-      onShow(false)
+      onShow?.(false)
     }
-  }, [scene, assets, above, onShow])
+  }, [scene, assets, above, onShow, inset])
 
   return (
     <>

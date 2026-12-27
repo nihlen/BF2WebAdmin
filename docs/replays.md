@@ -179,10 +179,20 @@ Both leave a miss 0.6 s after it has passed its target, or, when it came near no
 (`rideEnd` in `src/replay/match.ts`); the Director then goes to the helicopter that got away, and never spends more than
 2.4 s on a missile that comes near nobody.
 
+The **Team's view** (`6`) has two pictures: the pilot's own over the whole screen and the gunner's own in a corner of it,
+with the TV missile's picture and the game's HUD, whoever of the two is picked. It can be dragged and resized, also down
+in front of the game's HUD and behind the timeline; the browser remembers where it is (`src/replay/inset.ts`,
+`hud/team-inset.tsx`), and the panels make way for it. There is none while the
+gunner is dead: both then see the same wreck. The scene is drawn twice on one canvas (`ReplayScene.draw`), so a clip and a
+saved picture have both. What is in the scene depends on whose picture it is (the cockpit, silhouettes, sprites that face
+the camera, levels of detail), so `draw` sets all of it for each: something new that looks at the camera or its frame
+belongs there, and takes its size from the renderer's viewport, not from the canvas.
+
 A gunner can leave their missile while it flies, but never get back on it: in the launcher again they see the launcher's
 picture. `Launch.left` is the last tick their recorded camera was on it; the player's view shows the missile up to there,
 and Auto too unless it hits. A bot's camera stays in the launcher on the server (`left` is -1), so its missile's picture is
-worked out from the flight.
+worked out from the flight. In the first 8 ticks it swings around before it is back there, up to 7 m from an AH-1Z: they
+do not count as a ride.
 
 A TV missile's explosion whitens the picture (`src/replay/flash.ts`): fully for the gunner who
 steers it, less with the distance for a camera near it.
@@ -229,6 +239,13 @@ second before a click on "Spotted", which is where the pointer starts, and for a
 Page Down send "Roger that" and "Negative" without the menu; the server cannot tell, so the menu is drawn for them too.
 "Radio messages and spotting" in the View panel hides all of it.
 
+"Line from your TV launcher" in the View panel, off at first, draws a red line from the TV launcher of the picked
+player's helicopter, all the time: the way a missile fired at that moment goes when it is not turned, for pilots who learn
+to line up for their gunner (`src/replay/launch-path.ts`). It is 40 m long, or 10 to 100 m with the slider below it. The launchers point five degrees down (the Mi-28's ten), and the
+missile keeps the helicopter's own speed, so the line bends off in a sideways flight. The gunner cannot turn a missile in
+its first 0.17 s, 12 to 17 m. The crew sees the line through their cockpit, and in red in the black and white TV picture;
+the other crew's helicopter has none.
+
 ### Many rounds, and which missiles were special
 
 With more than 30 rounds in view the timeline draws who is ahead and by how much instead of a block per round, and with
@@ -247,6 +264,16 @@ rounds there is no score.
 
 `H` goes from everything to only the game's own HUD, then to no HUD, and back; in the last two the player's plates, trails
 and marks are gone too. `Esc` brings everything back.
+
+While it plays the controls go when the mouse rests, and the crew and player panels and the minimap with them; the View panel has a
+switch for each.
+
+In a background tab a replay stands still and goes on when the tab is back in front, a live one at the live point; in a window
+without the focus it plays on. With "Pause in a background tab" in the View panel switched off it is then as far on as if it
+had played. Nothing is drawn in a background tab either way.
+
+Paused, the picture is drawn only when something in it changes (`needsDrawing` in `src/replay/scene.ts`), and the water and the
+trees stand still. What changes the picture other than by the clock or a camera has to set `lastHud` to 0.
 
 A helicopter's rotor turns when it has a pilot, and stops as the game's does (`ReplayWorld.rotor`, from `EngineBase.cpp` and
 `Rotor.cpp`): the recording has no engine state, but who sits where. While it turns the game's blur disc is drawn, also

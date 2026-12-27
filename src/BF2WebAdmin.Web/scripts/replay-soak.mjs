@@ -8,6 +8,8 @@ const browser = await chromium.launch({ executablePath: 'C:\\Program Files\\Goog
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
 page.on('console', (m) => m.type() === 'error' && console.log(`[error] ${m.text().slice(0, 300)}`))
 page.on('pageerror', (e) => console.log(`[pageerror] ${e.stack?.slice(0, 500)}`))
+// The player asks for the list's entry first: a recording that has ended
+await page.route('**/api/replays/file', (route) => route.fulfill({ json: { endedAt: new Date().toISOString() } }))
 await page.route('**/api/replays/file/file', (route) => route.fulfill({ body: fs.readFileSync(args.file) }))
 await page.goto(`${args.base}/replays/file`)
 await page.waitForFunction(() => window.__replay?.hud.get().ready, null, { timeout: 25_000 })

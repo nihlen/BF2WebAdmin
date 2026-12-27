@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import type { InsetPlace } from './inset'
 
 // The viewer's own preferences, kept in this browser.
 
@@ -14,6 +15,10 @@ export type Settings = {
   trails: boolean
   /** The TV missiles' paths in their crew's colour */
   missileTrails: boolean
+  /** The way a TV missile fired now would go, from the launcher of the picked player's helicopter */
+  launchPath: boolean
+  /** Metres */
+  launchPathLength: number
   aimLines: boolean
   hitboxes: boolean
   /** Tracers, smoke, missile exhausts and explosions */
@@ -32,10 +37,18 @@ export type Settings = {
   gameHud: boolean
   /** The controls go when the mouse rests while it plays */
   autoHide: boolean
+  /** The panels at the bottom (the crews, who the picture is about) and the minimap go with them */
+  hidePanels: boolean
+  hideMinimap: boolean
+  /** The gunner's picture in the Team's view: where it is, and a line around it */
+  inset: InsetPlace
+  insetBorder: boolean
   skipDead: boolean
   /** The timeline and the round list tell who won what is still to come */
   spoilers: boolean
   autoSlow: boolean
+  /** Stand still while another tab is in front. Without it the replay is as far on as if it had played */
+  pauseHidden: boolean
 }
 
 const defaults: Settings = {
@@ -47,6 +60,8 @@ const defaults: Settings = {
   xray: true,
   trails: true,
   missileTrails: true,
+  launchPath: false,
+  launchPathLength: 40,
   aimLines: false,
   hitboxes: false,
   effects: true,
@@ -59,9 +74,14 @@ const defaults: Settings = {
   tvFilter: true,
   gameHud: true,
   autoHide: true,
+  hidePanels: true,
+  hideMinimap: true,
+  inset: { x: 1, y: 1, width: 0.3 },
+  insetBorder: true,
   skipDead: true,
   spoilers: true,
   autoSlow: false,
+  pauseHidden: true,
 }
 
 const key = 'replay.settings'
@@ -75,7 +95,7 @@ function load(): Settings {
 }
 
 /** Only the game's own picture: nothing drawn on it or in it that the game has not */
-export const withoutOverlays = (settings: Settings): Settings => ({ ...settings, plates: false, xray: false, trails: false, missileTrails: false, aimLines: false, hitboxes: false })
+export const withoutOverlays = (settings: Settings): Settings => ({ ...settings, plates: false, xray: false, trails: false, missileTrails: false, launchPath: false, aimLines: false, hitboxes: false })
 
 let current = load()
 const listeners = new Set<() => void>()

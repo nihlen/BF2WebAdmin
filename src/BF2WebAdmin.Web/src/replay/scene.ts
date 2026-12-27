@@ -34,6 +34,8 @@ import { type HeliModel, loadModels, type Models } from './helis'
 import { Flash } from './flash'
 import { plainText } from './format-text'
 import { type HullMesh, hullMesh, measureHulls } from './hull'
+import type { Box } from './inset'
+import { LaunchPath } from './launch-path'
 import { type HudCrew, type HudObserved, HudStore, initialHud } from './hud-store'
 import { crewIndexOf, damageTaken, hitTarget, isAttackHeli, type Launch, launchKeyTick, type Match, rideEnd, roundIndexAt, scoreAt, shortName, TV_RELOAD_TICKS } from './match'
 import type { LiveEdge } from './live'
@@ -54,6 +56,7 @@ const TRAIL_POINTS = 90
 const MISSILE_TRAIL_TICKS = 3 * TICK_RATE
 const HUD_MS = 80
 const BLEND_MS = 750
+const DRAW_ON_MS = 500
 /** Farther apart than this, a camera cuts instead of flying across the map */
 const BLEND_DISTANCE = 260
 /** A TV missile flies 120 ticks, then it is gone */
@@ -66,7 +69,10 @@ const MISSILE_SPEED = 0.25
 /** The cameras no player has */
 const OUTSIDE: CameraMode[] = ['free', 'top', 'versus', 'orbit', 'flyby', 'impact']
 /** The cameras on a player: their helicopter's wreck while they are dead */
-const FOLLOWING: CameraMode[] = ['pov', 'cockpit', 'chase', 'orbit', 'flyby']
+const FOLLOWING: CameraMode[] = ['pov', 'team', 'cockpit', 'chase', 'orbit', 'flyby']
+
+/** A picture on the screen: its camera's frame, and whose it is */
+export type Picture = { frame: Readonly<Frame>; player: number }
 
 export type LoadProgress = { map: number; models: number }
 
@@ -106,8 +112,8 @@ export class ReplayScene {
   shots: Shot[]
   /** The graphics driver took the picture away (a phone short of memory, a driver restart) */
   onLost: () => void = () => {}
-  /** Called on every rendered frame with the tick shown */
-  readonly onFrame = new Set<(tick: number) => void>()
+  /** Called on every frame with the tick shown. drawn: false while the picture stands still */
+  readonly onFrame = new Set<(tick: number, drawn: boolean) => void>()
   /** Called on every event of the clock */
   readonly onClock = new Set<(event: ClockEvent) => void>()
   /** Stand still when it is loaded: a link to a moment */
@@ -132,6 +138,7 @@ export class ReplayScene {
   private readonly vehicles = new Map<VehicleTrack, VehicleView>()
   private readonly soldiers = new Map<number, Mesh>()
   private readonly missileTrails = new Map<number, Ribbon>()
+  private readonly launchPath = new LaunchPath()
   private readonly soldierGeometry = new CapsuleGeometry(0.35, 1.1, 4, 10)
   /** What the viewer set, and what is drawn of it: without the overlays while `clean` */
   private preferences: Settings
@@ -147,10 +154,14 @@ export class ReplayScene {
   private lastHud = 0
   private jumped = true
   private disposed = false
-  private hidden = false
+  private hidden = document.hidden
   private pausedByHiding = false
   private followedLive = false
   private readonly frame = makeFrame()
+  /** The Team's view: the gunner's picture in the pilot's. The HUD says where it is (`setInsetBox`) */
+  private readonly second = { camera: new PerspectiveCamera(50, 16 / 9, 0.3, 30000), frame: makeFrame(), rigs: new Rigs(), player: -1, shown: false }
+  private insetBox: Box | null = null
+  private plateClip = ''
   private readonly blendFrom = makeFrame()
   private blend = 1
   private viewKey = ''
@@ -295,6 +306,7 @@ export class ReplayScene {
     this.builtSince.push(models)
     this.scene.add(models.group)
     models.group.updateMatrixWorld(true)
+    this.lastHud = 0
   }
 
   private built: BuiltObject[] = []
@@ -318,7 +330,7 @@ export class ReplayScene {
     this.built = builtObjects(this.replay)
     const [arena, models] = await Promise.allSettled([
       loadArena(this.replay.head.map, [...this.built], this.scene, this.renderer, report('map'), signal),
-      loadModels(this.renderer, report('models'), signal),
+      loadModels(this.renderer, report('models'), signal, () => (this.lastHud = 0)),
     ])
     if (this.disposed || signal.aborted) {
       if (arena.status === 'fulfilled') arena.value.dispose()
@@ -352,7 +364,7 @@ export class ReplayScene {
     // The first picture with everything in it, and its shaders, before the loading screen goes
     this.updateCamera(0, 0, true)
     this.updateFog()
-    this.updateVehicles(this.clock.tick, 0)
+    this.updateVehicles(this.clock.tick, 0, this.frame)
     this.arena.update(this.camera, 0, this.clock.tick)
     this.camera.updateMatrixWorld()
     this.effects.update(this.clock.tick, this.camera)
@@ -362,6 +374,7 @@ export class ReplayScene {
     this.jumped = true
     if (this.startPaused) this.clock.pause()
     else this.clock.play()
+    if (this.hidden) this.onVisibility()
     this.frameHandle = requestAnimationFrame(this.animate)
   }
 
@@ -445,7 +458,7 @@ export class ReplayScene {
     if (mode !== this.mode) this.orbit.reset()
     this.mode = mode
     const free = mode === 'free'
-    this.orbit.enabled = !free && mode !== 'pov' && mode !== 'cockpit' && mode !== 'tv'
+    this.orbit.enabled = !free && mode !== 'pov' && mode !== 'team' && mode !== 'cockpit' && mode !== 'tv'
     this.spectator.enabled = free
     if (free) this.spectator.syncFromCamera()
     this.lastHud = 0
@@ -471,7 +484,19 @@ export class ReplayScene {
   get observedId() {
     if (this.mode === 'auto') return shotAt(this.shots, this.clock.tick)?.player ?? -1
     if (this.launch && (this.mode === 'impact' || this.mode === 'missile' || this.mode === 'tv')) return this.launch.owner
-    return this.player
+    return this.mode === 'team' ? this.seats().pilot : this.player
+  }
+
+  /** Who flies and who shoots in the picked player's crew; the pilot is the picked player when it has none. -1: nobody */
+  private seats() {
+    const { tick } = this.clock
+    const crew = crewIndexOf(this.replay, this.match.crews, this.player, tick)
+    const at = (crew === null ? [] : this.world.lineUp(crew, tick)).filter((x) => x.id >= 0).map(({ id, member }) => {
+      const p = this.world.playerAt(id, tick)
+      return { id, seat: p?.seated ? p.seat : member.seat }
+    })
+    const pilot = at.find((x) => x.seat === 0)?.id ?? this.player
+    return { pilot, gunner: at.find((x) => x.seat === 1 && x.id !== pilot)?.id ?? -1 }
   }
 
   /** The speed and the view from before a missile was picked, to go back to */
@@ -625,9 +650,20 @@ export class ReplayScene {
     return this.frameTimes.length ? this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length : 0
   }
 
-  /** The camera of the last frame, for what is drawn over a player's own picture (hud/game-hud) */
-  get view(): Readonly<Frame> {
-    return this.frame
+  /** The last frame's picture, for what is drawn over a player's own (hud/game-hud) */
+  get picture(): Picture {
+    return { frame: this.frame, player: this.observedId }
+  }
+
+  /** The second picture and where it is, null when there is none */
+  get inset(): (Picture & { box: Box }) | null {
+    const { second, insetBox: box } = this
+    return second.shown && box ? { frame: second.frame, player: second.player, box } : null
+  }
+
+  /** Where the Team's view has its second picture; null takes it away */
+  setInsetBox(box: Box | null) {
+    this.insetBox = box
   }
 
   // -------------------------------------------------------------------------------------------------------------------
@@ -642,13 +678,17 @@ export class ReplayScene {
   private onVisibility = () => {
     this.hidden = document.hidden
     if (this.hidden) {
-      this.pausedByHiding = this.clock.playing
+      this.pausedByHiding = this.preferences.pauseHidden && this.clock.playing
       this.followedLive = this.clock.following
-      if (this.clock.playing) this.clock.pause()
+      if (this.pausedByHiding) this.clock.pause()
       this.clearKeys()
     } else {
-      this.lastTime = performance.now()
-      this.moveLive(this.lastTime)
+      const now = performance.now()
+      this.moveLive(now)
+      // It played on unseen. In steps as while it plays: the time between rounds is left out, a loop goes round
+      for (let ms = now - this.lastTime; ms > 0 && this.clock.playing; ms -= 100) this.clock.advance(Math.min(ms, 100))
+      this.lastTime = now
+      this.lastHud = 0
       if (this.pausedByHiding && this.followedLive && this.live) this.clock.goLive()
       else if (this.pausedByHiding) this.clock.play()
       this.pausedByHiding = false
@@ -658,6 +698,8 @@ export class ReplayScene {
   private animate = (now: number) => {
     if (this.disposed) return
     this.frameHandle = requestAnimationFrame(this.animate)
+    // Firefox still asks for a frame a second in a background tab
+    if (this.hidden) return
     const elapsed = now - this.lastTime
     const dtMs = Math.min(elapsed, 100)
     this.lastTime = now
@@ -675,32 +717,44 @@ export class ReplayScene {
     this.lastTick = tick
 
     this.updateCamera(dtMs, jumped ? 0 : dt, jumped)
+    this.updateSecond(jumped ? 0 : dt, jumped)
     this.updateFog()
-    this.updateVehicles(tick, jumped ? 0 : dt)
-    this.updateSoldiers(tick)
-    this.updateMissileTrails(tick)
     this.analysis?.update(tick)
     if (this.analysis) this.analysis.group.visible = !this.clean
-    if (this.effects) {
-      // The motor's glow and the explosion hide the hit they come from: a selected missile is drawn by its analysis
-      this.effects.group.visible = this.settings.effects && (!this.analysis || this.clean)
-      this.effects.setHidden(this.frame.riding)
-      if (this.effects.group.visible) this.effects.update(tick, this.camera)
-    }
-    // Its own gunner's picture, or the missile's
-    const own = ['pov', 'cockpit', 'tv'].includes(this.shownMode)
-    if (this.settings.effects && !(this.analysis && !this.clean)) this.flash?.update(tick, this.camera.position, own ? (this.frame.riding?.owner ?? this.observedId) : -1)
-    else if (this.flash) this.flash.mesh.visible = false
-    this.arena?.update(this.camera, dtMs / 1000, tick)
     for (const models of this.builtSince) models.update(tick)
     this.hideCursor()
-    this.render()
-    this.updatePlates(tick)
-    for (const listener of this.onFrame) listener(tick)
+    const drawn = this.needsDrawing(now)
+    if (drawn) {
+      this.render(jumped ? 0 : dt, dtMs)
+      this.updatePlates(tick)
+    }
+    for (const listener of this.onFrame) listener(tick, drawn)
     if (now - this.lastHud > HUD_MS) {
       this.lastHud = now
       this.publish(tick)
     }
+  }
+
+  /** What the last picture was drawn of: the moment and the cameras */
+  private drawnOf: number[] = []
+  private drawUntil = 0
+
+  /**
+   * Paused, the picture on the screen stays until the moment or a camera is another one, or something was changed
+   * (lastHud 0: a setting, the view, a missile), and for DRAW_ON_MS after it
+   */
+  private needsDrawing(now: number) {
+    if (this.clock.playing) this.drawUntil = now + DRAW_ON_MS
+    else {
+      const { second, insetBox: box } = this
+      const of = [this.clock.tick, second.shown && box ? 1 : 0]
+      for (const camera of second.shown && box ? [this.camera, second.camera] : [this.camera]) of.push(...camera.position.toArray(), ...camera.quaternion.toArray(), camera.fov, camera.near, camera.aspect)
+      if (second.shown && box) of.push(box.x, box.y, box.width, box.height)
+      const same = of.length === this.drawnOf.length && of.every((x, i) => Math.abs(x - this.drawnOf[i]) < 1e-5)
+      if (!same) this.drawnOf = of
+      if (!same || this.lastHud === 0) this.drawUntil = now + DRAW_ON_MS
+    }
+    return now <= this.drawUntil
   }
 
   /** The mouse pointer is in the way while the camera is flown or turned */
@@ -713,9 +767,50 @@ export class ReplayScene {
 
   private cursorHidden = false
 
-  private render() {
-    this.renderer.render(this.scene, this.camera)
-    if (this.frame.tv && this.settings.tvFilter) this.tvPicture.render(this.renderer, this.clock.playing)
+  /** Everything on the canvas. dt: replay seconds since the last time, dtMs: milliseconds; 0 draws the same again */
+  private render(dt = 0, dtMs = 0) {
+    const { renderer, second, insetBox: box } = this
+    const width = this.container.clientWidth
+    const height = this.container.clientHeight
+    // Its own gunner's picture, or the missile's
+    const own = ['pov', 'cockpit', 'tv'].includes(this.shownMode)
+    this.draw(this.camera, this.frame, own ? this.observedId : -1, dt, dtMs)
+    if (!second.shown || !box) return
+    const from = height - box.y - box.height
+    renderer.setViewport(box.x, from, box.width, box.height)
+    renderer.setScissor(box.x, from, box.width, box.height)
+    renderer.setScissorTest(true)
+    setRibbonResolution(box.width, box.height)
+    this.draw(second.camera, second.frame, second.player, 0, 0)
+    renderer.setScissorTest(false)
+    renderer.setViewport(0, 0, width, height)
+    setRibbonResolution(width, height)
+  }
+
+  /** One picture: what is in the scene, and how, depends on whose it is and where its camera is. player: whose own view it is, -1 nobody's */
+  private draw(camera: PerspectiveCamera, frame: Frame, player: number, dt: number, dtMs: number) {
+    const { tick } = this.clock
+    camera.updateMatrixWorld()
+    this.updateVehicles(tick, dt, frame)
+    this.updateSoldiers(tick, frame)
+    this.updateMissileTrails(tick, frame)
+    // The motor's glow and the explosion hide the hit they come from: a selected missile is drawn by its analysis
+    const effects = this.settings.effects && (!this.analysis || this.clean)
+    if (this.effects) {
+      this.effects.group.visible = effects
+      this.effects.setHidden(frame.riding)
+      if (effects) this.effects.update(tick, camera)
+    }
+    if (effects) this.flash?.update(tick, camera.position, player < 0 ? -1 : (frame.riding?.owner ?? player))
+    else if (this.flash) this.flash.mesh.visible = false
+    // Paused, the water and the trees stand still too
+    this.arena?.update(camera, this.clock.playing ? dtMs / 1000 : 0, tick)
+    this.renderer.render(this.scene, camera)
+    if (frame.tv && this.settings.tvFilter) this.tvPicture.render(this.renderer, this.clock.playing)
+    if (this.settings.launchPath) {
+      const p = this.world.playerAt(this.observedId, tick)
+      if (p?.seated && p.life > 0) this.launchPath.render(this.world, p.root, tick, this.settings.launchPathLength, frame.inside?.root === p.root, this.renderer, camera)
+    }
   }
 
   /** A slow machine gets fewer pixels before it gets fewer frames */
@@ -726,6 +821,7 @@ export class ReplayScene {
       this.pixelRatio = Math.max(this.pixelRatio * 0.8, 0.75)
       this.renderer.setPixelRatio(this.pixelRatio)
       this.slowFrames = 0
+      this.lastHud = 0
     }
   }
 
@@ -793,7 +889,7 @@ export class ReplayScene {
       this.frame.label = 'Free'
       this.frame.fov = this.settings.fov
       this.shownMode = 'free'
-      this.setNear(this.frame)
+      this.setNear(this.camera, this.frame)
       this.viewKey = 'free'
       this.blend = 1
       if (Math.abs(this.camera.fov - this.settings.fov) > 1e-3) {
@@ -822,6 +918,11 @@ export class ReplayScene {
       launch = shot.launch >= 0 ? this.match.launches[shot.launch] : this.launchFor(player, mode)
       glide = shot.glide === true
       key = `auto:${shot.from}`
+    } else if (mode === 'team') {
+      launch = null
+      player = this.seats().pilot
+      mode = 'pov'
+      key = `team:${player}`
     } else if (mode === 'follow') {
       launch = this.rideFor(player)
       mode = launch ? 'tv' : 'chase'
@@ -856,7 +957,30 @@ export class ReplayScene {
       frame.fov = this.blendFrom.fov + (frame.fov - this.blendFrom.fov) * u
     }
     applyFrame(this.camera, frame)
-    this.setNear(frame)
+    this.setNear(this.camera, frame)
+  }
+
+  /** The gunner's own picture in the pilot's, while the gunner lives: dead, both see the same wreck */
+  private updateSecond(dt: number, jumped: boolean) {
+    const { second, insetBox: box } = this
+    const player = this.mode === 'team' && box ? this.seats().gunner : -1
+    const fresh = jumped || !second.shown || player !== second.player
+    second.player = player
+    second.shown = false
+    if (player < 0 || !box) return
+    const { frame, camera } = second
+    frame.tv = frame.cut = false
+    frame.inside = frame.riding = null
+    if (fresh) second.rigs.reset()
+    second.shown = second.rigs.pov(player, { ...this.context(dt, fresh), width: box.width, height: box.height }, frame) !== null
+    if (!second.shown) return
+    const aspect = box.width / box.height
+    if (camera.aspect !== aspect) {
+      camera.aspect = aspect
+      camera.updateProjectionMatrix()
+    }
+    applyFrame(camera, frame)
+    this.setNear(camera, frame)
   }
 
   /** A player's picture has the fog the player saw, a camera high over the map can still see it */
@@ -865,18 +989,18 @@ export class ReplayScene {
   }
 
   /** The head-up display's frame is 28 cm from the pilot's eyes */
-  private setNear(frame: Frame) {
+  private setNear(camera: PerspectiveCamera, frame: Frame) {
     const near = frame.inside?.cockpit ? 0.1 : 0.3
-    if (this.camera.near === near) return
-    this.camera.near = near
-    this.camera.updateProjectionMatrix()
+    if (camera.near === near) return
+    camera.near = near
+    camera.updateProjectionMatrix()
   }
 
-  private updateVehicles(tick: number, dt: number) {
+  private updateVehicles(tick: number, dt: number, frame: Frame) {
     const { settings, models } = this
     if (!models) return
     const seen = new Set<VehicleTrack>()
-    const inside = this.frame.inside
+    const { inside } = frame
     for (const { track, i } of this.world.vehiclesAt(tick)) {
       seen.add(track)
       const view = this.vehicles.get(track) ?? this.addVehicle(track, models)
@@ -906,7 +1030,7 @@ export class ReplayScene {
         view.heli.setCrew(crew.some((p) => p.seat === 0), crew.some((p) => p.seat === 1))
         const rotor = this.world.rotor(track, tick)
         view.heli.setRotor(rotor.speed, rotor.running)
-        const highlight = settings.xray && !own && !this.frame.tv && crew.length > 0
+        const highlight = settings.xray && !own && !frame.tv && crew.length > 0
         if (highlight !== view.highlight) {
           view.highlight = highlight
           view.heli.setHighlight(highlight ? teamColor(view.team) : null)
@@ -924,7 +1048,7 @@ export class ReplayScene {
         }
       }
       if (view.trail) {
-        view.trail.mesh.visible = settings.trails && !this.frame.tv
+        view.trail.mesh.visible = settings.trails && !frame.tv
         if (view.trail.mesh.visible) this.updateTrail(view.trail, track, i, tick)
       }
       const hitbox = settings.hitboxes && attack && !own && !drawnByAnalysis ? this.hitboxes.get(track.template.toLowerCase()) : undefined
@@ -997,8 +1121,8 @@ export class ReplayScene {
   }
 
   /** The paths of the TV missiles in the air and just gone, in their crew's colour */
-  private updateMissileTrails(tick: number) {
-    const shown = this.settings.missileTrails && !this.frame.tv && !this.analysis
+  private updateMissileTrails(tick: number, frame: Frame) {
+    const shown = this.settings.missileTrails && !frame.tv && !this.analysis
     const launches = shown ? this.match.launches.filter((l) => l.kind === 'tv' && l.track && tick >= l.start && tick < l.end + MISSILE_TRAIL_TICKS) : []
     for (const launch of launches) {
       let trail = this.missileTrails.get(launch.index)
@@ -1022,7 +1146,7 @@ export class ReplayScene {
     }
   }
 
-  private updateSoldiers(tick: number) {
+  private updateSoldiers(tick: number, frame: Frame) {
     const seen = new Set<number>()
     for (const id of this.world.playerIds) {
       const p = this.world.playerAt(id, tick)
@@ -1038,7 +1162,7 @@ export class ReplayScene {
       this.world.pose(p.track, p.i, tick, _pose)
       mesh.position.copy(_pose.position)
       mesh.position.y += 0.9
-      mesh.visible = !(this.frame.position.distanceTo(mesh.position) < 1.5)
+      mesh.visible = !(frame.position.distanceTo(mesh.position) < 1.5)
     }
     for (const [id, mesh] of this.soldiers) {
       if (seen.has(id)) continue
@@ -1069,6 +1193,10 @@ export class ReplayScene {
   private updatePlates(tick: number) {
     const width = this.container.clientWidth
     const height = this.container.clientHeight
+    // The second picture is in front of the names
+    const box = this.inset?.box
+    const clip = box ? `path(evenodd, "M0 0H${width}V${height}H0ZM${box.x} ${box.y}h${box.width}v${box.height}h${-box.width}Z")` : ''
+    if (clip !== this.plateClip) this.plates.style.clipPath = this.plateClip = clip
     for (const { track, plate, heli } of this.vehicles.values()) {
       if (!plate || !heli) continue
       let shown = this.settings.plates && this.frame.inside?.root !== track.id && !this.frame.tv
@@ -1235,6 +1363,7 @@ export class ReplayScene {
       shot: this.shownMode,
       cameraLabel: this.frame.label,
       observed,
+      inset: this.second.shown ? { name: shortName(world.nameOf(this.second.player, tick)), view: this.second.frame.label } : null,
       range,
       launch: this.launch?.index ?? null,
       version: this.version,
@@ -1256,10 +1385,10 @@ export class ReplayScene {
     return (last + (distance - profile[last]) / speed) / TICK_RATE
   }
 
-  /** Where the TV missile's gunner has the cursor in the picture (see tv-cursor.ts), before the launch in the middle; null when it is not a TV picture */
-  tvCursor(): { x: number; y: number } | null {
-    if (!this.frame.tv) return null
-    return this.frame.riding ? this.cursors.at(this.frame.riding, this.clock.tick, MathUtils.degToRad(this.frame.fov)) : { x: 0, y: 0 }
+  /** Where the TV missile's gunner has the cursor in a picture (see tv-cursor.ts), before the launch in the middle; null when it is not a TV picture */
+  tvCursor({ tv, riding, fov }: Readonly<Frame>): { x: number; y: number } | null {
+    if (!tv) return null
+    return riding ? this.cursors.at(riding, this.clock.tick, MathUtils.degToRad(fov)) : { x: 0, y: 0 }
   }
 
   private profile: number[] | null = null
@@ -1285,6 +1414,8 @@ export class ReplayScene {
     setRibbonResolution(width, height)
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
+    // The new size has cleared it
+    this.lastHud = 0
   }
 
   dispose() {
@@ -1303,6 +1434,7 @@ export class ReplayScene {
     for (const mesh of this.soldiers.values()) (mesh.material as MeshLambertMaterial).dispose()
     this.soldierGeometry.dispose()
     for (const trail of this.missileTrails.values()) trail.dispose()
+    this.launchPath.dispose()
     this.effects?.dispose()
     this.flash?.dispose()
     this.tvPicture.dispose()

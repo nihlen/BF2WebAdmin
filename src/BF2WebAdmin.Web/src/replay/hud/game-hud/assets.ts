@@ -5,6 +5,7 @@ import { viewerAssets } from '@/lib/static-assets'
 
 /** The height of the bars at the bottom, which the player's own texts stay above */
 export const gameHudBars = 'min(6.4vh, 4.8vw)'
+export const gameHudBarsHeight = (width: number, height: number) => Math.min(height * 0.064, width * 0.048)
 
 /** The free place between the bars, in the middle of the picture, for the name of whose picture it is */
 export const gameHudGap = { width: 'min(14vw, 24.8vh)', height: gameHudBars }

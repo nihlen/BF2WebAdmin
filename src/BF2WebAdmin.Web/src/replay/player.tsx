@@ -16,6 +16,7 @@ import { type HudMode, HudModeNote, hudModes } from '@/replay/hud/hud-mode'
 import { Minimap } from '@/replay/hud/minimap'
 import { HelpPanel, MissilePanel, RoundsPanel, StatsPanel, ViewPanel } from '@/replay/hud/panels'
 import { RoundBanner, Scoreboard } from '@/replay/hud/scoreboard'
+import { TeamInset, useTeamInset } from '@/replay/hud/team-inset'
 import type { LiveFeed } from '@/replay/live'
 import { crewTitles, roundByNumber } from '@/replay/match'
 import type { Prepared } from '@/replay/prepare'
@@ -220,6 +221,9 @@ function Hud({ back, chat = true, linked = true }: PlayerProps) {
   // The game's own HUD is in the picture: what is at the bottom moves above its bars
   const [gameHud, setGameHud] = useState(false)
   const controls = useRef<HTMLDivElement>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const minimap = useRef<HTMLDivElement>(null)
+  const inset = useTeamInset({ root, controls, minimap }, hud)
   const { playing, camera, player, launch, still, following } = useHudState((s) => ({
     playing: s.playing, camera: s.camera, player: s.observed?.id ?? -1, launch: s.launch, still: s.playing ? -1 : s.tick, following: s.stream?.following ?? false,
   }))
@@ -447,10 +451,16 @@ function Hud({ back, chat = true, linked = true }: PlayerProps) {
   }, [scene, pickPlayer, toggleFullscreen, showHud, close, toggle])
 
   const away = settings.autoHide && idle && playing && !panel && !menu
+  const withGameHud = hud !== 'none' && (settings.gameHud || hud === 'game')
+  const { clear } = inset
+  // The pilot's own view can be one without the game's HUD: next to the gunner's picture the panels keep their place
+  const overBars = gameHud || (inset.box !== null && withGameHud)
+  const fades = (hides: boolean) => cn('transition-opacity duration-300', hides && away && 'pointer-events-none opacity-0 [&_*]:!pointer-events-none')
   // Name plates and buttons do not take the canvas' drags: only the parts that need the pointer have it
   return (
-    <div className={cn('pointer-events-none absolute inset-0 flex flex-col', away && 'cursor-none')} data-observed={player}>
-      {hud !== 'none' && (settings.gameHud || hud === 'game') && <GameHud above={controls} onShow={setGameHud} />}
+    <div ref={root} className={cn('pointer-events-none absolute inset-0 flex flex-col', away && 'cursor-none')} data-observed={player}>
+      {withGameHud && <GameHud above={controls} onShow={setGameHud} />}
+      <TeamInset inset={inset} gameHud={withGameHud} away={away} plain={hud !== 'full'} />
       {hudChanges > 0 && <HudModeNote key={hudChanges} mode={hud} />}
       {hud === 'full' && (
         <>
@@ -470,22 +480,22 @@ function Hud({ back, chat = true, linked = true }: PlayerProps) {
               )}
               <span className="text-[13px] font-medium text-white/85 [text-shadow:0_1px_3px_#000] max-xl:hidden">{mapTitle(replay.head.map)}</span>
             </div>
-            {settings.minimap && <Minimap className="pointer-events-auto replay-minimap cursor-pointer rounded-md ring-1 ring-white/12" />}
+            {settings.minimap && <div ref={minimap} className={fades(settings.hideMinimap)} style={{ marginTop: clear.minimap }}><Minimap className="pointer-events-auto replay-minimap cursor-pointer rounded-md ring-1 ring-white/12" /></div>}
           </div>
 
-          <div className="absolute top-3 right-3 flex max-w-[46vw] flex-col items-end gap-2 max-[1500px]:top-14 max-sm:top-[74px]">{settings.killFeed && <KillFeed />}</div>
+          <div className="absolute top-3 right-3 flex max-w-[46vw] flex-col items-end gap-2 max-[1500px]:top-14 max-sm:top-[74px]" style={{ marginTop: clear.feed }}>{settings.killFeed && <KillFeed />}</div>
 
           <div className="mt-auto" />
-          <div className="relative flex items-end justify-between gap-3 px-3 pb-2" style={gameHud ? { marginBottom: gameHudBars } : undefined}>
-            <div className="flex flex-col gap-2">
+          <div className="relative flex items-end justify-between gap-3 px-3 pb-2" style={overBars ? { marginBottom: gameHudBars } : undefined}>
+            <div className="flex flex-col gap-2" style={{ marginBottom: clear.left }}>
               {chat && settings.chat && <div className="replay-tall max-sm:mb-14"><Chat /></div>}
-              {settings.crewPanels && <div className="replay-tall max-sm:hidden"><CrewPanel index={0} /></div>}
+              {settings.crewPanels && <div className={cn('replay-tall max-sm:hidden', fades(settings.hidePanels))}><CrewPanel index={0} /></div>}
             </div>
             {/* Between the game's bars, where nothing of its HUD is */}
-            <div className={gameHud ? cn('replay-tall absolute top-full left-1/2 flex -translate-x-1/2 items-center justify-center transition-opacity duration-300 max-sm:hidden', away && 'opacity-0') : 'absolute bottom-2 left-1/2 -translate-x-1/2'} style={gameHud ? gameHudGap : undefined}>
+            <div className={cn(gameHud ? 'replay-tall absolute top-full left-1/2 flex -translate-x-1/2 items-center justify-center max-sm:hidden' : 'absolute bottom-2 left-1/2 -translate-x-1/2', fades(gameHud || settings.hidePanels))} style={gameHud ? gameHudGap : undefined}>
               <Observed compact={gameHud} />
             </div>
-            {settings.crewPanels && <div className="replay-tall max-sm:hidden"><CrewPanel index={1} /></div>}
+            {settings.crewPanels && <div className={cn('replay-tall max-sm:hidden', fades(settings.hidePanels))} style={{ marginBottom: clear.right }}><CrewPanel index={1} /></div>}
           </div>
 
           {/* Positioned, or the game's HUD is painted over it */}

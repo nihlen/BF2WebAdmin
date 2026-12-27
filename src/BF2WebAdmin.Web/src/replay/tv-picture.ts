@@ -1,5 +1,5 @@
 import {
-  DataTexture, FramebufferTexture, LinearFilter, Mesh, NoBlending, OrthographicCamera, PlaneGeometry, RepeatWrapping, RGFormat, ShaderMaterial, Vector2, type WebGLRenderer,
+  DataTexture, FramebufferTexture, LinearFilter, Mesh, NoBlending, OrthographicCamera, PlaneGeometry, RepeatWrapping, RGFormat, ShaderMaterial, Vector2, Vector4, type WebGLRenderer,
 } from 'three'
 
 // The game's TV effect over the finished picture: black and white, black becomes 0.16 and white 0.75, with grain. Drawn
@@ -33,21 +33,22 @@ export class TvPicture {
   })
   private readonly quad = new Mesh(new PlaneGeometry(2, 2), this.material)
   private readonly camera = new OrthographicCamera()
-  private readonly size = new Vector2()
+  private readonly viewport = new Vector4()
+  private readonly corner = new Vector2()
   private lastJump = 0
 
   constructor() {
     this.quad.frustumCulled = false
   }
 
-  /** After the scene is drawn on the screen. moving: the replay plays; the grain stands still with it */
+  /** After the scene is drawn on the screen, over the part of it that was drawn (the viewport). moving: the replay plays; the grain stands still with it */
   render(renderer: WebGLRenderer, moving: boolean) {
-    const { x: width, y: height } = renderer.getDrawingBufferSize(this.size)
+    const { z: width, w: height } = renderer.getCurrentViewport(this.viewport)
     if (this.copy?.image.width !== width || this.copy.image.height !== height) {
       this.copy?.dispose()
       this.copy = new FramebufferTexture(width, height)
     }
-    renderer.copyFramebufferToTexture(this.copy)
+    renderer.copyFramebufferToTexture(this.copy, this.corner.set(this.viewport.x, this.viewport.y))
     const { uPicture, uTiles, uJump } = this.material.uniforms
     uPicture.value = this.copy
     // Past 16:9 or taller than 4:3 only the picture's middle is the game's screen, as for its HUD

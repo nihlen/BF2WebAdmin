@@ -25,6 +25,8 @@ const shots = [
   { name: 'director', run: (r) => r.clock.seek(r.match.rounds[0].start + 200) },
   { name: 'pov', run: (r) => { const l = r.match.launches.find((x) => x.kind === 'tv'); r.setCamera('pov', l.owner); r.clock.seek(l.start - 20) } },
   { name: 'tv-missile', run: (r) => { const l = r.match.launches.find((x) => x.outcome === 'kill'); r.setCamera('pov', l.owner); r.clock.seek((l.start + l.end) / 2 + 8) } },
+  { name: 'team', run: (r) => { const l = r.match.launches.find((x) => x.kind === 'tv'); r.setCamera('team', l.owner); r.clock.seek(l.start - 20) } },
+  { name: 'team-missile', run: (r) => { const l = r.match.launches.find((x) => x.outcome === 'kill'); r.setCamera('team', l.owner); r.clock.seek((l.start + l.end) / 2 + 8) } },
   { name: 'cockpit-pilot', run: (r) => { r.setCamera('cockpit', r.match.crews[0].members[0].ids[0].id); r.clock.seek(r.match.rounds[0].start + 330) } },
   { name: 'chase', run: (r) => { r.setCamera('chase', r.match.crews[0].members[0].ids[0].id); r.clock.seek(r.match.rounds[0].start + 400) } },
   { name: 'versus', run: (r) => { r.setCamera('versus'); r.clock.seek(r.match.rounds[0].start + 500) } },
@@ -40,6 +42,7 @@ const shots = [
   { name: 'round-end', run: (r) => r.clock.seek(r.match.rounds[0].end + 20) },
   { name: 'laptop', size: 'laptop', run: (r) => { r.setCamera('versus'); r.clock.seek(r.match.rounds[1].start + 260) } },
   { name: 'phone', size: 'phone', run: (r) => { r.setCamera('chase', r.match.crews[0].members[0].ids[0].id); r.clock.seek(r.match.rounds[1].start + 260) } },
+  { name: 'phone-team', size: 'phone', run: (r) => { r.setCamera('team', r.match.crews[0].members[0].ids[0].id); r.clock.seek(r.match.rounds[1].start + 260) } },
   { name: 'phone-wide', size: 'phoneWide', run: (r) => { r.setCamera('versus'); r.clock.seek(r.match.rounds[1].start + 260) } },
 ]
 
@@ -57,7 +60,11 @@ const open = async (size) => {
     problems++
     console.log(`[pageerror] ${e.stack?.slice(0, 600)}`)
   })
-  if (args.file) await page.route('**/api/replays/file/file', (route) => route.fulfill({ body: fs.readFileSync(args.file), contentType: 'application/octet-stream' }))
+  if (args.file) {
+    // The player asks for the list's entry first: a recording that has ended
+    await page.route('**/api/replays/file', (route) => route.fulfill({ json: { endedAt: new Date().toISOString() } }))
+    await page.route('**/api/replays/file/file', (route) => route.fulfill({ body: fs.readFileSync(args.file), contentType: 'application/octet-stream' }))
+  }
   const started = Date.now()
   await page.goto(`${base}/replays/${args.file ? 'file' : 'mock'}`)
   await page.waitForFunction(() => window.__replay?.hud.get().ready, null, { timeout: 60_000 })
@@ -87,7 +94,7 @@ for (const shot of shots) {
 
 if (args.perf) {
   const page = (pages.desktop ??= await open('desktop'))
-  for (const mode of ['auto', 'chase', 'versus', 'top']) {
+  for (const mode of ['auto', 'chase', 'versus', 'top', 'pov', 'team']) {
     const result = await page.evaluate(async (camera) => {
       const r = window.__replay
       r.selectLaunch(null)

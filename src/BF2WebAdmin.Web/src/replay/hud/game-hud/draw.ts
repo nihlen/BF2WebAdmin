@@ -1,5 +1,6 @@
 import { TICK_RATE } from '../../types'
 import type { RoseState } from '../../radio'
+import type { Box as Place } from '../../inset'
 import { type Box, type Condition, css, type GameHudAssets, type HeliHud, type HudNode } from './assets'
 import type { GameHudValues } from './values'
 
@@ -39,8 +40,8 @@ export class GameHudPainter {
     this.clean = true
   }
 
-  /** width and height: the picture's, in CSS pixels; bottom: how far above its lower edge the bars' block ends */
-  draw(values: GameHudValues, tick: number, width: number, height: number, ratio: number, bottom: number) {
+  /** width and height: the picture's, in CSS pixels; bottom: how far above its lower edge the bars' block ends; hole: where another picture is in front */
+  draw(values: GameHudValues, tick: number, width: number, height: number, ratio: number, bottom: number, hole: Place | null) {
     this.clear()
     this.clean = false
     const { layout } = this.assets
@@ -88,6 +89,11 @@ export class GameHudPainter {
     if (values.rose) {
       place(this.plain)
       this.rose(this.plain, values.rose)
+    }
+    if (!hole) return
+    for (const c of [this.under, this.plain]) {
+      c.setTransform(ratio, 0, 0, ratio, 0, 0)
+      c.clearRect(hole.x, hole.y, hole.width, hole.height)
     }
   }
 

@@ -51,6 +51,8 @@ export type HudState = {
   shot: CameraMode
   cameraLabel: string
   observed: HudObserved
+  /** Whose picture is the second one of the Team's view, and what it shows */
+  inset: { name: string; view: string } | null
   /** Metres between the crews and seconds a TV missile needs for them, null out of its reach */
   range: { distance: number; seconds: number | null } | null
   launch: number | null
@@ -65,7 +67,7 @@ export type HudState = {
 
 export const initialHud: HudState = {
   ready: false, tick: 0, playing: false, speed: 1, effectiveSpeed: 1, replaying: false, loop: null, loopStart: null, round: -1, roundClock: 0, live: false, crews: null, kills: [], chat: [],
-  banner: null, camera: 'follow', shot: 'chase', cameraLabel: '', observed: null, range: null, launch: null, version: 0, end: 0, stream: null, fps: 0,
+  banner: null, camera: 'follow', shot: 'chase', cameraLabel: '', observed: null, inset: null, range: null, launch: null, version: 0, end: 0, stream: null, fps: 0,
 }
 
 export class HudStore {

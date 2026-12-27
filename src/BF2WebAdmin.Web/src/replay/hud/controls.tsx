@@ -20,6 +20,7 @@ import {
   Move3d,
   Orbit,
   Pause,
+  PictureInPicture2,
   Plane,
   Play,
   Repeat,
@@ -46,6 +47,7 @@ export type Panel = 'missiles' | 'stats' | 'view' | 'help' | 'rounds' | null
 export const cameras: { mode: CameraMode; label: string; key: string; icon: React.ComponentType; title: string }[] = [
   { mode: 'auto', label: 'Director', key: 'G', icon: Clapperboard, title: 'Picks the shots by itself, from the launches and kills it knows are coming' },
   { mode: 'pov', label: "Player's view", key: 'V', icon: Eye, title: "What the player's own camera showed, with the TV missile's picture" },
+  { mode: 'team', label: "Team's view", key: '6', icon: PictureInPicture2, title: "The pilot's view with the gunner's in it, for the picked player's crew" },
   { mode: 'follow', label: 'Auto', key: '5', icon: SwitchCamera, title: "Behind the player's helicopter, and on their crew's TV missiles while they fly" },
   { mode: 'cockpit', label: 'Cockpit', key: 'B', icon: Crosshair, title: 'From the seat, whatever view the player used' },
   { mode: 'chase', label: 'Chase', key: 'C', icon: Plane, title: 'Behind the helicopter: drag to look around, wheel to zoom' },
@@ -59,7 +61,7 @@ export const cameras: { mode: CameraMode; label: string; key: string; icon: Reac
 ]
 
 /** The cameras with a button of their own; the others are in the menu beside them */
-const MAIN_CAMERAS: CameraMode[] = ['follow', 'pov', 'free']
+const MAIN_CAMERAS: CameraMode[] = ['follow', 'pov', 'team', 'free']
 const CAMERA_MENU: { title: string; modes: CameraMode[] }[] = [
   { title: 'The whole match', modes: ['auto', 'versus', 'top'] },
   { title: 'The picked player', modes: ['cockpit', 'chase', 'orbit', 'flyby'] },

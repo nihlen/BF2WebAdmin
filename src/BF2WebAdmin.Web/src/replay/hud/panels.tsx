@@ -1,9 +1,10 @@
 import { X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
 import type { CameraMode } from '../cameras'
 import { CURRENT_COLOR, HIT_COLOR, PARTS_COLOR, SWEEP_COLOR, TESTED_COLOR } from '../colors'
 import { formatTicks, hitOn, hitText, launchText, mapTitle, metres, teamVar, weaponName } from '../format-text'
+import { LONGEST } from '../launch-path'
 import { hasPlayers, hitTarget, type Launch, launchKeyTick, playerName, shortName } from '../match'
 import type { ReplayScene } from '../scene'
 import { type Settings, updateSettings, useSettings } from '../settings'
@@ -11,6 +12,7 @@ import { computeStats } from '../stats'
 import { TICK_RATE } from '../types'
 import { cameras } from './controls'
 import { useHudState, useScene } from './context'
+import { insetMoved, resetInset } from './team-inset'
 import { resultText, useCrewColors, useRoundsOver, wonBy } from './rounds'
 
 export function PanelFrame({ title, onClose, className, children }: { title: string; onClose: () => void; className?: string; children: React.ReactNode }) {
@@ -340,32 +342,42 @@ export function StatsPanel({ onClose }: { onClose: () => void }) {
 
 type BooleanSetting = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
 const toggles: { title: string; items: [BooleanSetting, string][] }[] = [
-  { title: 'On the helicopters', items: [['plates', 'Names and health'], ['xray', 'Silhouettes through terrain (X)'], ['trails', 'Flight trails'], ['missileTrails', 'TV missile paths'], ['aimLines', 'Aim lines'], ['hitboxes', 'Hitboxes'], ['effects', 'Tracers, smoke and explosions']] },
-  { title: 'On the screen', items: [['crewPanels', 'Crew panels'], ['minimap', 'Minimap'], ['killFeed', 'Kill feed'], ['chat', 'Chat'], ['radio', 'Radio messages and spotting'], ['range', 'Distance and TV flight time'], ['gameHud', 'Battlefield 2 HUD in first person'], ['tvFilter', 'Black and white TV picture'], ['autoHide', 'Hide the controls while it plays']] },
-  { title: 'Playback', items: [['skipDead', 'Skip the time between rounds'], ['spoilers', 'Results ahead on the timeline'], ['autoSlow', 'Slow motion on kills']] },
+  { title: 'On the helicopters', items: [['plates', 'Names and health'], ['xray', 'Silhouettes through terrain (X)'], ['trails', 'Flight trails'], ['missileTrails', 'TV missile paths'], ['launchPath', 'Line from your TV launcher'], ['aimLines', 'Aim lines'], ['hitboxes', 'Hitboxes'], ['effects', 'Tracers, smoke and explosions']] },
+  { title: 'On the screen', items: [['crewPanels', 'Crew panels'], ['minimap', 'Minimap'], ['killFeed', 'Kill feed'], ['chat', 'Chat'], ['radio', 'Radio messages and spotting'], ['range', 'Distance and TV flight time'], ['gameHud', 'Battlefield 2 HUD in first person'], ['tvFilter', 'Black and white TV picture'], ['autoHide', 'Hide the controls while it plays'], ['hidePanels', 'and the crew and player panels'], ['hideMinimap', 'and the minimap']] },
+  { title: "Team's view", items: [['insetBorder', "Border around the gunner's picture"]] },
+  { title: 'Playback', items: [['skipDead', 'Skip the time between rounds'], ['spoilers', 'Results ahead on the timeline'], ['autoSlow', 'Slow motion on kills'], ['pauseHidden', 'Pause in a background tab']] },
 ]
+
+/** Only while the controls hide */
+const withControls: BooleanSetting[] = ['hidePanels', 'hideMinimap']
 
 export function ViewPanel({ onClose, chat }: { onClose: () => void; chat: boolean }) {
   const settings = useSettings()
-  const range = (id: 'fov' | 'sensitivity', label: string, min: number, max: number, step: number, text: string) => (
+  const range = (id: 'fov' | 'sensitivity' | 'launchPathLength', label: string, min: number, max: number, step: number, text: string) => (
     <label className="flex items-center gap-3 px-3 py-1 text-[13px]">
       <span className="w-24 shrink-0 text-white/80">{label}</span>
       <input type="range" className="min-w-0 flex-1 accent-white" min={min} max={max} step={step} value={settings[id]} onChange={(e) => updateSettings({ [id]: Number(e.target.value) })} />
-      <span className="w-9 text-right">{text}</span>
+      <span className="w-10 shrink-0 text-right">{text}</span>
     </label>
   )
   return (
     <PanelFrame title="View" onClose={onClose} className="w-[300px] max-sm:w-full">
       <div className="replay-scroll min-h-0 overflow-y-auto pb-2">
         {toggles.map((group) => (
-          <fieldset key={group.title} className="pb-1.5">
+          <fieldset key={group.title} className="min-w-0 pb-1.5">
             <legend className="px-3 pt-1.5 pb-0.5 text-[12px] font-semibold text-white/55">{group.title}</legend>
             {group.items.filter(([name]) => chat || name !== 'chat').map(([name, label]) => (
-              <label key={name} className="flex cursor-pointer items-center gap-2.5 px-3 py-[3px] text-[13px] hover:bg-white/6">
-                <input type="checkbox" className="size-3.5 accent-white" checked={settings[name]} onChange={(e) => updateSettings({ [name]: e.target.checked })} />
-                {label}
-              </label>
+              <Fragment key={name}>
+                <label className={cn('flex cursor-pointer items-center gap-2.5 px-3 py-[3px] text-[13px] hover:bg-white/6 has-disabled:pointer-events-none has-disabled:opacity-40', withControls.includes(name) && 'pl-9')}>
+                  <input type="checkbox" className="size-3.5 accent-white" disabled={withControls.includes(name) && !settings.autoHide} checked={settings[name]} onChange={(e) => updateSettings({ [name]: e.target.checked })} />
+                  {label}
+                </label>
+                {name === 'launchPath' && settings.launchPath && <div className="pl-6">{range('launchPathLength', 'Line length', 10, LONGEST, 5, `${settings.launchPathLength} m`)}</div>}
+              </Fragment>
             ))}
+            {group.items[0][0] === 'insetBorder' && insetMoved(settings) && (
+              <button type="button" className="replay-btn mx-3 mt-1 bg-white/10" onClick={resetInset}>Move the picture back to its corner</button>
+            )}
           </fieldset>
         ))}
         {range('fov', 'Outside view', 30, 80, 1, `${settings.fov}°`)}

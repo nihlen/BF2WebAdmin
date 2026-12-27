@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three'
 import { forwardOf, upOf } from '@/viewer/coords'
-import type { ReplayScene } from '../../scene'
+import type { Picture, ReplayScene } from '../../scene'
 import type { RoseState } from '../../radio'
 import { type Replay, TICK_RATE, type VehicleTrack } from '../../types'
 import { makePose } from '../../world'
@@ -67,16 +67,16 @@ export class GameHudReader {
     return new AmmoCounter(this.scene.replay, this.scene.match.rounds.map((r) => r.start))
   }
 
-  /** null unless the picture is a player's own from an attack helicopter */
-  read(tick: number): GameHudValues | null {
+  /** null unless `picture` is a player's own from an attack helicopter */
+  read(tick: number, { frame, player: observed }: Picture): GameHudValues | null {
     if (this.counted !== this.scene.replay) {
       this.counted = this.scene.replay
       this.ammo = this.count()
     }
     const { world, seaLevel } = this.scene
-    const { inside, tv, riding } = this.scene.view
+    const { inside, tv, riding } = frame
     if (!inside && !tv) return null
-    const id = riding ? riding.owner : this.scene.observedId
+    const id = riding ? riding.owner : observed
     const player = world.playerAt(id, tick)
     const root = inside?.root ?? (player?.seated ? player.root : 0)
     const at = world.vehicleAt(root, tick)
@@ -120,7 +120,7 @@ export class GameHudReader {
       weapon: { rounds: spec.rounds, endless: ammo.magazines === null, reloading: ammo.reload !== null },
       missile: riding !== null,
       missileLife: riding ? clamp(1 - (tick - riding.ticks[0]) / TV_FLIGHT_TICKS) : 0,
-      cursor: this.scene.tvCursor(),
+      cursor: this.scene.tvCursor(frame),
       rose: this.scene.settings.radio ? this.scene.radio.rose(id, tick) : null,
     }
   }

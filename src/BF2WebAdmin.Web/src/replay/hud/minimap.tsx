@@ -49,7 +49,9 @@ export function Minimap({ className }: { className?: string }) {
     let size = 0
 
     const image = new Image()
+    let painted = false
     const paint = () => {
+      painted = true
       const c = background.getContext('2d')!
       c.fillStyle = '#141a21'
       c.fillRect(0, 0, background.width, background.height)
@@ -82,10 +84,11 @@ export function Minimap({ className }: { className?: string }) {
     const Y = (z: number) => (0.5 - (z - area.z) / area.size) * size
     let last = 0
 
-    const draw = (tick: number) => {
+    const draw = (tick: number, drawn: boolean) => {
       const now = performance.now()
-      if (now - last < 32) return
+      if (now - last < 32 || !(drawn || painted)) return
       last = now
+      painted = false
       const { match, world } = scene
       const c = context
       c.drawImage(background, 0, 0)

@@ -570,6 +570,8 @@ test('a TV launch goes from the launcher to the missile, although the server has
     }
     // A bot's camera goes back to the launcher, a player's is on the missile
     if (bot) for (let t = from; t <= track.ticks[track.ticks.length - 1]; t++) put(t, [1.29, -0.27, 1.16])
+    // On its way there it is farther off than a seat, which is not a ride on the missile
+    if (bot) put(from + 1, [1.29, -0.27, 7.2])
     for (const t of [from + 2, from + 3]) put(t, [0, 0.57, 3.03])
     const rigs = new Rigs()
     const c = { world: new ReplayWorld(replay, buildMatch(replay)), dt: 1 / 60, jumped: false, width: 1600, height: 900, fov: 63, seaLevel: 0, heightAt: () => -100, blockedAt: () => Infinity, killerOf: () => null, user: { yaw: 0, pitch: 0, zoom: 1 } as OrbitInput }

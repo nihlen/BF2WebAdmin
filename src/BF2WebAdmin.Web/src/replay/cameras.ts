@@ -19,7 +19,7 @@ import {
 } from '../viewer/cameras.ts'
 import { forwardOf } from '../viewer/coords.ts'
 import { Drag } from '../viewer/drag.ts'
-import { hitTarget, isTv, type Launch, launchKeyTick } from './match.ts'
+import { hitTarget, isTv, LAUNCH_TICKS, type Launch, launchKeyTick } from './match.ts'
 import { indexAt } from './track.ts'
 import { type ProjectileTrack, TICK_RATE } from './types.ts'
 import { type PlayerSample, type Pose, makePose, type ReplayWorld } from './world.ts'
@@ -27,7 +27,7 @@ import { type PlayerSample, type Pose, makePose, type ReplayWorld } from './worl
 // Every camera of the player. A rig works out one frame's pose from the replay at a tick; CameraDirector (scene.ts) blends
 // between them. The player's own view is the live viewer's: the game's cameras rebuilt from the recorded camera object.
 
-export type CameraMode = 'auto' | 'pov' | 'follow' | 'cockpit' | 'chase' | 'orbit' | 'flyby' | 'missile' | 'tv' | 'versus' | 'top' | 'free' | 'impact'
+export type CameraMode = 'auto' | 'pov' | 'team' | 'follow' | 'cockpit' | 'chase' | 'orbit' | 'flyby' | 'missile' | 'tv' | 'versus' | 'top' | 'free' | 'impact'
 
 export type Frame = {
   position: Vector3
@@ -181,8 +181,6 @@ export class OrbitInput {
 const SOLDIER_CAMERA: CameraTemplate = { ...seatCamera('', 0), chaseDistance: 4 }
 /** After a jump the chase camera has swung for this long before (ticks), as if it had played up to there */
 const CHASE_LEAD = 2 * TICK_RATE
-/** This long after a launch a gunner's recorded camera is settled: on the missile, or a bot's back in the launcher */
-const LAUNCH_TICKS = 8
 
 const VERSUS_PITCH = 0.16
 /** Where the versus camera may start: the side of the line between the crews and the height, the first with both in sight */

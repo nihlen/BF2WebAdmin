@@ -38,6 +38,10 @@ The level's ground textures are tiles with their rows from north to south, and t
 `/roads/` (the helipads too) are marked `ground`: they lie in the ground's surface, and the player draws them just above
 it.
 
+A plant is lit as a whole, by the overgrowth's shadow map (`OvergrowthShadowmap.raw`: 1 in the sun, about 0.55 in a hill's
+shade), not by the terrain's lightmap: neighbours are equally bright. `version` in `arena.json` goes up when the player
+needs new data (2 since the plants have that light); the player shows no arena of another version.
+
 Some of it is not the game's: objects whose lightmap has no sky light get an even one, the haze is much thinner than the
 game's (which ends the view at 610 m), and the sea's depth comes from the heightmap.
 

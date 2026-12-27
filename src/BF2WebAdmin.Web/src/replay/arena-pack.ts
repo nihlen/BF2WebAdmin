@@ -64,7 +64,7 @@ export async function loadMeta(base: string, signal: AbortSignal): Promise<Arena
     const response = await fetch(`${base}/arena.json`, { signal })
     if (!response.ok || !response.headers.get('content-type')?.includes('json')) return null
     const meta = (await response.json()) as ArenaMeta
-    return meta.version === 1 ? meta : null
+    return meta.version === 2 ? meta : null
   } catch (e) {
     signal.throwIfAborted()
     console.warn('No arena', e)

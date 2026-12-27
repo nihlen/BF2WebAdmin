@@ -5,7 +5,7 @@ spawnable object template and a `catalog.json`, in `src/BF2WebAdmin.Web/public/v
 
 The output is made of the game's files, so it is not in git (`src/BF2WebAdmin.Web/.gitignore`), and neither are the 3D
 viewer's maps and helicopter models beside it. A build of the web UI loads them from
-`https://static.nihlen.net/bf2/viewer/v1/` (`templates/`, `maps/<map>/`, `models/`), or from the base in the
+`https://static.nihlen.net/bf2/viewer/v2/` (`templates/`, `maps/<map>/`, `models/`), or from the base in the
 `VIEWER_ASSETS` environment variable. The Vite dev server uses the local copies in `public/viewer` when there are any.
 Changed files go to a new version folder (`v2`, ...) with the base in `vite.config.ts`, because the site lets them be
 cached for a year.

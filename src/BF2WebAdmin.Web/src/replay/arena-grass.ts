@@ -19,7 +19,6 @@ uniform vec3 uEye;
 uniform float uTime;
 varying vec2 vUv;
 varying vec2 vMap;
-varying float vShade;
 
 vec2 random(vec2 p) {
   vec3 a = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
@@ -46,8 +45,8 @@ void main() {
   // One of the atlas's three tufts
   float kind = cover > 0.75 ? 1.0 : s.x > 0.88 ? 2.0 : 0.0;
   vUv = vec2((kind + uv.x * 0.98 + 0.01) / 3.0, 1.0 - uv.y);
-  vMap = (root + uHalf) / (2.0 * uHalf);
-  vShade = mix(0.6, 1.1, position.y);
+  // Every corner has the light of the ground under it: a tuft is as bright as the lawn, also at a shadow's edge
+  vMap = (root + local.xz + uHalf) / (2.0 * uHalf);
   ${VERTEX_TAIL}
 }
 `
@@ -60,12 +59,11 @@ uniform sampler2D tGrass;
 uniform sampler2D tColor;
 varying vec2 vUv;
 varying vec2 vMap;
-varying float vShade;
 void main() {
   #include <logdepthbuf_fragment>
   vec4 color = texture2D(tGrass, vUv);
   if (color.a < 0.3) discard;
-  color.rgb *= 2.0 * texture2D(tColor, vMap).rgb * groundLight(vMap, getShadowMask()) * vShade;
+  color.rgb *= 2.0 * texture2D(tColor, vMap).rgb * groundLight(vMap, getShadowMask());
   gl_FragColor = vec4(gameToLinear(color.rgb), 1.0);
   ${FRAGMENT_TAIL}
 }

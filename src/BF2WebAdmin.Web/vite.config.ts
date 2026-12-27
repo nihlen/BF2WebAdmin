@@ -13,7 +13,7 @@ const serverUrl = process.env.SERVER_HTTPS ?? process.env.SERVER_HTTP ?? 'http:/
 // not in the repo: they are served from static.nihlen.net (tools/builder-assets/README.md). VIEWER_ASSETS sets another
 // base, such as /viewer for copies in public/viewer. In development those local copies are used when there are any.
 // This is the build's default; WebAdmin's StaticAssets:ViewerBaseUrl replaces it at runtime (src/lib/static-assets.ts).
-const staticAssets = 'https://static.nihlen.net/bf2/viewer/v1'
+const staticAssets = 'https://static.nihlen.net/bf2/viewer/v2'
 const localAssets = '/viewer'
 const assetFolders = ['arena', 'maps', 'models', 'templates']
 const hasLocalAssets = assetFolders.some((f) => fs.existsSync(path.resolve(import.meta.dirname, 'public/viewer', f)))

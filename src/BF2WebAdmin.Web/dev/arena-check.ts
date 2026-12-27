@@ -34,20 +34,20 @@ export async function check({ arena }: { arena: Arena }) {
 
   const renderer = new WebGLRenderer()
   const scene = new Scene()
-  const again = await loadArena('dalian_2_v_2', scene, renderer, () => {}, new AbortController().signal)
+  const again = await loadArena('dalian_2_v_2', [], scene, renderer, () => {}, new AbortController().signal)
   again.dispose()
   expect(scene.children.length === 0 && scene.fog === null, 'dispose leaves something in the scene')
   const abort = new AbortController()
-  const loading = loadArena('dalian_2_v_2', scene, renderer, () => {}, abort.signal)
+  const loading = loadArena('dalian_2_v_2', [], scene, renderer, () => {}, abort.signal)
   abort.abort()
   const outcome = await loading.then(() => 'loaded', (e: Error) => e.name)
   expect(outcome === 'AbortError', `an abort ends in ${outcome}`)
-  const missing = await loadArena('no_arena', scene, renderer, () => {}, new AbortController().signal).then(
+  const missing = await loadArena('no_arena', [], scene, renderer, () => {}, new AbortController().signal).then(
     (a) => ({ hasArena: a.hasArena, ground: a.ground.length }), (e: Error) => String(e))
   // The live viewer's map under a name it has
   const real = window.fetch
   window.fetch = (input, init) => (String(input).includes('/arena/') ? Promise.resolve(new Response('', { status: 404 })) : real(input, init))
-  const fallback = await loadArena('dalian_2_v_2', scene, renderer, () => {}, new AbortController().signal)
+  const fallback = await loadArena('dalian_2_v_2', [], scene, renderer, () => {}, new AbortController().signal)
   window.fetch = real
   expect(!fallback.hasArena && fallback.ground.length > 0, 'no fallback to the live map')
   const difference = Math.abs(fallback.heightAt(60, 120) - arena.heightAt(60, 120))

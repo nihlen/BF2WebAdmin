@@ -53,7 +53,7 @@ class Builder:
         self.common = zipfile.ZipFile(os.path.join(args.objects, "Common_client.zip"))
         self.common_names = {n.lower(): n for n in self.common.namelist()}
         self.pack = Pack()
-        self.meta = {"version": 1, "name": args.name}
+        self.meta = {"version": 2, "name": args.name}
         self.pool = futures.ThreadPoolExecutor(8)
         self.images = []
         self.meshes = {}
@@ -211,6 +211,8 @@ class Builder:
         overgrowth = f"{self.level}/server/Overgrowth/OvergrowthCollision.con"
         if os.path.exists(overgrowth):
             placed += bf2files.parse_objects(overgrowth)
+        shade = f"{self.level}/server/Overgrowth/OvergrowthShadowmap.raw"
+        shade = np.fromfile(shade, np.uint8).reshape(1025, 1025) / 255 if os.path.exists(shade) else np.ones((1025, 1025))
         missing = collections.Counter(o["name"] for o in placed if o["name"] not in self.meshes)
         placed = [o for o in placed if o["name"] in self.meshes]
         print("without a static mesh:", dict(missing))
@@ -228,7 +230,8 @@ class Builder:
             m = np.diag([1, 1, -1]) @ o["rotation"].T @ np.diag([1, 1, -1])
             p = o["pos"] * [1, 1, -1]
             near, far = (self.lightmap(o, lod) for lod in t["lods"])
-            instances.append(np.concatenate([[numbers[o["name"]]], m.ravel(), p, near, far, [self.sun_at(o["pos"])]]))
+            sun = self.plant_light(shade, o["pos"]) if t["plant"] else self.sun_at(o["pos"])
+            instances.append(np.concatenate([[numbers[o["name"]]], m.ravel(), p, near, far, [sun]]))
         # Rects are known once every lightmap is requested: put the packed places in
         places = self.pack_lightmaps()
         table = np.array([np.concatenate([i[:13], *(places.get(int(k), (0, 0, 0, 0, -1)) for k in i[13:15]), i[15:]]) for i in instances])
@@ -246,9 +249,19 @@ class Builder:
         far = sum(self.geometries[g]["ranges"][i][3] // 3 for o in placed for g, i in templates[numbers[o["name"]]]["far"].items())
         print(f"{len(placed)} objects of {len(templates)} templates, {near} triangles near, {far} far")
 
+    @staticmethod
+    def plant_light(shade, pos):
+        """The game's light on a whole plant: from the overgrowth's shadow map (south first, 2 m a step), also for the plants of
+        StaticObjects.con, which are marked isOvergrowth"""
+        x, z = pos[0] / 2 + 512, pos[2] / 2 + 512
+        c, r = int(x), int(z)
+        u, v = x - c, z - r
+        (a, b), (d, e) = shade[r:r + 2, c:c + 2]
+        return float((a * (1 - u) + b * u) * (1 - v) + (d * (1 - u) + e * u) * v)
+
     def sun_at(self, pos, radius=10):
-        """How much of the sun reaches a plant: the brighter part of the terrain's lightmap around it, as the plant's own
-        shadow is in there too"""
+        """How much of the sun reaches an object without a lightmap: the brighter part of the terrain's lightmap around it,
+        as the object's own shadow is in there too"""
         n = self.sun_map.shape[0]
         k = n / self.extent
         c, r = int((pos[0] + self.extent / 2) * k), int((self.extent / 2 - pos[2]) * k)

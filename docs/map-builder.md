@@ -29,7 +29,7 @@ are put back afterwards).
 
 - The 3D view is the 3D viewer's world (`maps/<map>/map.glb`, BF2v2 `tools/replay-map/build_map.py`). A map without
   one gets a flat ground at the default sea level. The maps, helicopter models and object templates are not in git:
-  they are made of the game's files and load from `https://static.nihlen.net/bf2/viewer/v1/` (`VIEWER_ASSETS` sets
+  they are made of the game's files and load from `https://static.nihlen.net/bf2/viewer/v2/` (`VIEWER_ASSETS` sets
   another base; tools/builder-assets/README.md).
 - The keys are HeliGame's build mode's:
   - Holding the right mouse button looks around and flies with WASD, with Q and E for down and up.

@@ -26,7 +26,8 @@ import { type BuiltObject, builtMatrix, standsAt } from './built'
 const POSITION_STEP = 1 / 256
 const UV_STEP = 1 / 2048
 const LIGHTMAP_UV_STEP = 1 / 4096
-/** An instance's row in the instances section: template, 3x3 matrix, position, the two lightmaps (u, v, width, height, page), sun */
+/** An instance's row in the instances section: template, 3x3 matrix, position, the two lightmaps (u, v, width, height, page), sun
+ *  (a plant's: the overgrowth's shadow map, 0.55 in a hill's shade) */
 const ROW = 24
 const NEAR_LIGHTMAP = 13
 const FAR_LIGHTMAP = 18
@@ -160,8 +161,8 @@ void main() {
   sun *= getShadowMask();
   // The sky's light comes from one side of the normal map, which is what shows a wall's bricks and rivets in the shade
   vec3 light = max(dot(normal, uSunDirection), 0.0) * sun * uStaticSun + sky * max(dot(local, vec3(0.78, 0.52, 0.65)), 0.0) * uStaticSky;
-  // A tree's trunk (RaShaderTrunkSTMDetail.fx)
-  if (vPlant > 0.5) light = max(dot(normal, uSunDirection), 0.0) * vSun * getShadowMask() * uTreeSun + 0.6 * uTreeAmbient;
+  // A tree's trunk (RaShaderTrunkSTMDetail.fx): the shade it stands in dims it as a whole, like its leaves
+  if (vPlant > 0.5) light = vSun * (max(dot(normal, uSunDirection), 0.0) * vSun * getShadowMask() * uStaticSun + uStaticSky);
   color.rgb *= 2.0 * light;
   vec3 halfway = normalize(uSunDirection + normalize(cameraPosition - vWorld));
   color.rgb += pow(max(dot(normal, halfway), 0.0), 32.0) * sun * gloss * 0.95;
@@ -219,11 +220,9 @@ void main() {
   // The game's alpha test, over the pixel's samples: smooth edges and no blending
   float alpha = clamp((color.a - ${LEAF_ALPHA}) / max(fwidth(color.a), 0.02) + 0.5, 0.0, 1.0);
   if (alpha < 0.05) discard;
-  // RaShaderLeaf.fx: the light wraps around
+  // RaShaderLeaf.fx: the light wraps around. The shade a plant stands in dims all of it, the sky's light too
   float lit = clamp((dot(normalize(vNormalW), uSunDirection) + 0.6) / 1.4, 0.0, 1.0);
-  // Far away a pixel has many leaves, facing every way
-  lit = mix(lit, 0.42, 0.65 * smoothstep(60.0, 260.0, distance(cameraPosition, vWorld)));
-  vec3 light = uTreeSun * lit * vSun * getShadowMask() * 1.7 + uTreeAmbient;
+  vec3 light = vSun * (uTreeSun * lit * vSun * getShadowMask() + uTreeAmbient);
   gl_FragColor = vec4(gameToLinear(color.rgb * light), alpha);
   ${FRAGMENT_TAIL}
 }

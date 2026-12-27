@@ -510,6 +510,12 @@ function closestApproach(replay: Replay, trace: MissileTrace, targets: number[],
 
 const _red = new Vector3()
 
+/** Where a round is in the match by its number, -1 nowhere. One that was dropped has the number of the one played for it */
+export function roundByNumber(match: Pick<Match, 'rounds'>, number: number) {
+  const played = match.rounds.findLastIndex((r) => r.number === number && !r.open)
+  return played >= 0 ? played : match.rounds.findLastIndex((r) => r.number === number)
+}
+
 /** The round shown at tick: the one running, or the last one that ended (the first before any) */
 export function roundIndexAt(match: Match, tick: number) {
   let index = -1

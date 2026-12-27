@@ -35,7 +35,10 @@ public sealed class ReplayRecorder
         "ahe_havoc_S8Launcher_Projectile",
     ];
 
-    private const uint SegmentTicks = 60 * ReplayFile.TickRate;
+    /// <summary>A recording's piece: it is written when it is over.</summary>
+    public const int SegmentSeconds = 60;
+
+    private const uint SegmentTicks = SegmentSeconds * ReplayFile.TickRate;
     private const uint ArmedSegmentTicks = 5 * ReplayFile.TickRate;
     private const int ArmedSegments = 4;
     private const uint TailTicks = 6 * ReplayFile.TickRate;

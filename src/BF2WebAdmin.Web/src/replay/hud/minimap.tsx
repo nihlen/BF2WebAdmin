@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { minimapUrl, smallMinimapUrl } from '@/lib/static-assets'
 import { teamColor } from '../colors'
 import { isAttackHeli } from '../match'
@@ -9,7 +9,7 @@ import { useScene } from './context'
 const TRAIL = 7 * TICK_RATE
 
 /** The part of the map the match was flown over: a square around the helicopters, in BF2 metres */
-function flownArea({ replay, match }: ReplayScene) {
+function flownArea({ replay, match }: Pick<ReplayScene, 'replay' | 'match'>) {
   const xs: number[] = []
   const zs: number[] = []
   for (const v of replay.vehicles) {
@@ -34,7 +34,11 @@ function flownArea({ replay, match }: ReplayScene) {
 export function Minimap({ className }: { className?: string }) {
   const scene = useScene()
   const ref = useRef<HTMLCanvasElement>(null)
-  const area = useMemo(() => flownArea(scene), [scene])
+  const { replay, match } = scene
+  const [area, setArea] = useState(() => flownArea({ replay, match }))
+  // A recording that grows can go farther out; the map does not move for a few metres
+  const flown = useMemo(() => flownArea({ replay, match }), [replay, match])
+  if (flown !== area && Math.max(Math.abs(flown.x - area.x), Math.abs(flown.z - area.z), Math.abs(flown.size - area.size)) > area.size * 0.08) setArea(flown)
 
   useEffect(() => {
     const canvas = ref.current
@@ -76,13 +80,13 @@ export function Minimap({ className }: { className?: string }) {
 
     const X = (x: number) => ((x - area.x) / area.size + 0.5) * size
     const Y = (z: number) => (0.5 - (z - area.z) / area.size) * size
-    const { match, world } = scene
     let last = 0
 
     const draw = (tick: number) => {
       const now = performance.now()
       if (now - last < 32) return
       last = now
+      const { match, world } = scene
       const c = context
       c.drawImage(background, 0, 0)
       const unit = ratio

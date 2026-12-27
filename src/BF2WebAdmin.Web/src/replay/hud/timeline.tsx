@@ -11,14 +11,19 @@ type Marker = { t: number; kind: 'kill' | 'tv' | 'hit' | 'damage' | 'mark'; colo
 export function Timeline() {
   const scene = useScene()
   const { match, replay } = scene
-  const { startTick, endTick } = replay
+  const { startTick } = replay
+  /** The recording's end, or the live point, which moves on every second */
+  const endTick = useHudState((s) => s.end) || replay.endTick
   const whole = Math.max(endTick - startTick, 1)
-  /** The part of the match shown: the wheel zooms in on the pointer */
-  const [view, setView] = useState({ from: startTick, to: startTick + whole })
-  const start = view.from
-  const span = view.to - view.from
-  const zoomed = span < whole
-  const percent = (t: number) => `${(((t - start) / span) * 100).toFixed(3)}%`
+  /** The part of the match shown: the wheel zooms in on the pointer. null: all of it */
+  const [view, setView] = useState<{ from: number; to: number } | null>(null)
+  const start = view?.from ?? startTick
+  const span = view ? view.to - view.from : whole
+  const zoomed = view !== null
+  // What is drawn has the recording's own scale in a layer that is wider than the track by what is past the live point:
+  // while that moves on, only the layer changes
+  const scale = view ? span : Math.max(replay.endTick - startTick, 1)
+  const layer = { width: `${(scale / span) * 100}%` }
   const track = useRef<HTMLDivElement>(null)
   const playhead = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
@@ -50,10 +55,29 @@ export function Timeline() {
     return out
   }, [scene, match, replay])
 
+  // One that is still played at the live point has no winner yet
+  const over = match.rounds.filter((r) => r.end <= endTick).length
+  const rounds = useMemo(
+    () =>
+      match.rounds.map((r) => {
+        const team = r.index < over && (r.winner === 0 || r.winner === 1) ? r.teams[r.winner] : 0
+        const share = (r.end - r.start) / scale
+        return (
+          <div key={r.index} className="@container absolute inset-y-0 border-x border-[#0b0e13]" style={{ left: `${(((r.start - start) / scale) * 100).toFixed(3)}%`, width: `${share * 100}%` }}>
+            <div className="absolute inset-0 opacity-45" style={{ background: teamVar(team) }} />
+            <span className="absolute inset-0 hidden items-center justify-center text-[11px] font-semibold text-white @min-[20px]:flex">{r.number}</span>
+          </div>
+        )
+      }),
+    [match, start, scale, over],
+  )
+  const marks = useMemo(() => markers.map((m, i) => <MarkerShape key={i} marker={m} left={`${(((m.t - start) / scale) * 100).toFixed(3)}%`} />), [markers, start, scale])
+  const percent = (t: number) => `${(((t - start) / span) * 100).toFixed(3)}%`
+
   // The playhead moves with the frames, not with React
   useEffect(() => {
     const move = (tick: number) => {
-      if (playhead.current) playhead.current.style.left = `${((tick - start) / span) * 100}%`
+      if (playhead.current) playhead.current.style.left = `${Math.min((tick - start) / span, 1) * 100}%`
       // Zoomed in, the part shown follows the playhead a page at a time
       if (span >= whole || dragging.current || (tick >= start && tick <= start + span)) return
       const from = Math.min(Math.max(tick - span * 0.1, startTick), endTick - span)
@@ -73,14 +97,15 @@ export function Timeline() {
       e.preventDefault()
       const rect = element.getBoundingClientRect()
       const share = Math.min(Math.max((e.clientX - rect.left) / Math.max(rect.width, 1), 0), 1)
-      setView((v) => {
+      setView((shown) => {
+        const v = shown ?? { from: startTick, to: startTick + whole }
         const size = v.to - v.from
         // Sideways, or with shift, it moves along
         const along = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.shiftKey ? e.deltaY : 0
         const next = along ? size : Math.min(Math.max(size * Math.exp(Math.sign(e.deltaY) * 0.25), 10 * TICK_RATE), whole)
         const at = along ? v.from + (along / 600) * size : v.from + share * (size - next)
         const from = Math.min(Math.max(at, startTick), startTick + whole - next)
-        return { from, to: from + next }
+        return next < whole ? { from, to: from + next } : null
       })
     }
     element.addEventListener('wheel', wheel, { passive: false })
@@ -93,7 +118,7 @@ export function Timeline() {
     return { x, width: rect.width, tick: start + (x / Math.max(rect.width, 1)) * span }
   }
 
-  const near = hover && markers.filter((m) => Math.abs(m.t - hover.tick) < (span / hover.width) * 5).sort((a, b) => rank(b) - rank(a) || Math.abs(a.t - hover.tick) - Math.abs(b.t - hover.tick))[0]
+  const near = hover && markers.filter((m) => m.t <= endTick && Math.abs(m.t - hover.tick) < (span / hover.width) * 5).sort((a, b) => rank(b) - rank(a) || Math.abs(a.t - hover.tick) - Math.abs(b.t - hover.tick))[0]
   const hoverRound = hover ? match.rounds[roundIndexAt(match, hover.tick)] : undefined
   const hoverScore = hover ? scoreAt(match, hover.tick) : null
 
@@ -135,7 +160,7 @@ export function Timeline() {
           dragging.current = true
           resume.current = scene.clock.playing
           const p = at(e.clientX)
-          const marker = markers.filter((m) => m.kind !== 'damage' && Math.abs(m.t - p.tick) < (span / p.width) * 4)[0]
+          const marker = markers.filter((m) => m.kind !== 'damage' && m.t <= endTick && Math.abs(m.t - p.tick) < (span / p.width) * 4)[0]
           scene.clock.pause()
           // A click on a mark goes to a moment before it
           scene.clock.seek(marker && e.pointerType === 'mouse' ? marker.t - (marker.kind === 'kill' ? 3 : 1) * TICK_RATE : p.tick)
@@ -156,26 +181,16 @@ export function Timeline() {
           setHover(null)
         }}
         onPointerLeave={() => !dragging.current && setHover(null)}
-        onDoubleClick={() => setView({ from: startTick, to: startTick + whole })}
+        onDoubleClick={() => setView(null)}
       >
         {/* The marks' lane above, the rounds below */}
         <div className="absolute inset-x-0 bottom-0 h-[20px] overflow-hidden rounded-[3px] bg-white/8">
-          {match.rounds.map((r) => {
-            const team = r.winner === 0 || r.winner === 1 ? r.teams[r.winner] : 0
-            return (
-              <div key={r.index} className="absolute inset-y-0 border-x border-[#0b0e13]" style={{ left: percent(r.start), width: `${((r.end - r.start) / span) * 100}%` }}>
-                <div className="absolute inset-0 opacity-45" style={{ background: teamVar(team) }} />
-                <span className="absolute inset-0 flex items-center justify-center overflow-hidden text-[11px] font-semibold text-white">{((r.end - r.start) / span) > 0.011 ? r.number : ''}</span>
-              </div>
-            )
-          })}
+          <div className="absolute inset-y-0 left-0" style={layer}>{rounds}</div>
           {loop.loop && <div className="absolute inset-y-0 border-x-2 border-[var(--gold)] bg-[var(--gold)]/35" style={{ left: percent(loop.loop.from), width: `${((loop.loop.to - loop.loop.from) / span) * 100}%` }} />}
           {loop.from !== null && <div className="absolute inset-y-0 w-0.5 bg-[var(--gold)]" style={{ left: percent(loop.from) }} />}
         </div>
         <div className="absolute inset-x-0 top-0 h-[24px] overflow-x-clip" aria-hidden>
-          {markers.map((m, i) => (
-            <MarkerShape key={i} marker={m} left={percent(m.t)} />
-          ))}
+          <div className="absolute inset-y-0 left-0" style={layer}>{marks}</div>
         </div>
         {zoomed && (
           <div className="absolute inset-x-0 -bottom-[5px] h-[2px] bg-white/12" aria-hidden>

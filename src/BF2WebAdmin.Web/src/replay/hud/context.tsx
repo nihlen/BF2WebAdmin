@@ -8,6 +8,8 @@ export const SceneContext = createContext<ReplayScene | null>(null)
 export function useScene() {
   const scene = useContext(SceneContext)
   if (!scene) throw new Error('The HUD needs a scene')
+  // A recording that grows has another replay and match then: whoever reads them draws again
+  useHud(scene.hud, (s) => s.version)
   return scene
 }
 

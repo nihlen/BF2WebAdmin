@@ -1,7 +1,7 @@
 import { Quaternion, Vector3 } from 'three'
 import { forwardOf, upOf } from '@/viewer/coords'
 import type { ReplayScene } from '../../scene'
-import { TICK_RATE, type VehicleTrack } from '../../types'
+import { type Replay, TICK_RATE, type VehicleTrack } from '../../types'
 import { makePose } from '../../world'
 import { AmmoCounter, type AmmoKind } from './ammo'
 import type { GameHudAssets, HeliHud, ValueName } from './assets'
@@ -48,17 +48,28 @@ const q = new Quaternion()
 export class GameHudReader {
   private readonly scene: ReplayScene
   private readonly assets: GameHudAssets
-  private readonly ammo: AmmoCounter
+  private ammo: AmmoCounter
+  /** What the ammunition was counted from */
+  private counted: Replay
   private readonly hover = new HoverMark()
 
   constructor(scene: ReplayScene, assets: GameHudAssets) {
     this.scene = scene
     this.assets = assets
-    this.ammo = new AmmoCounter(scene.replay, scene.match.rounds.map((r) => r.start))
+    this.counted = scene.replay
+    this.ammo = this.count()
+  }
+
+  private count() {
+    return new AmmoCounter(this.scene.replay, this.scene.match.rounds.map((r) => r.start))
   }
 
   /** null unless the picture is a player's own from an attack helicopter */
   read(tick: number): GameHudValues | null {
+    if (this.counted !== this.scene.replay) {
+      this.counted = this.scene.replay
+      this.ammo = this.count()
+    }
     const { world, seaLevel } = this.scene
     const { inside, tv, riding } = this.scene.view
     if (!inside && !tv) return null

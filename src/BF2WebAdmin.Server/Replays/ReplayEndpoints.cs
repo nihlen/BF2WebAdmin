@@ -17,6 +17,7 @@ public static class ReplayEndpoints
     {
         replays.MapGet("/", GetReplays);
         replays.MapGet("/{id}", GetReplay);
+        replays.MapGet("/{id}/live", GetLive);
         replays.MapGet("/{id}/file", GetFile);
         replays.MapDelete("/{id}", DeleteReplay);
     }
@@ -42,7 +43,17 @@ public static class ReplayEndpoints
     private static Results<Ok<ReplaySummary>, NotFound> GetReplay(string id, ReplayStore store) =>
         store.Get(id) is { } replay ? TypedResults.Ok(replay) : TypedResults.NotFound();
 
-    /// <summary>The file; one that is still being recorded as far as it is written.</summary>
+    /// <summary>
+    /// How much of the file was there delaySeconds ago: who shows a running match to others gives them no more than that
+    /// (docs/replays.md, "Watching live").
+    /// </summary>
+    private static Results<Ok<ReplayLive>, NotFound> GetLive(string id, ReplayStore store, HttpContext context, int delaySeconds = 0)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return store.Live(id, TimeSpan.FromSeconds(Math.Clamp(delaySeconds, 0, ReplayStore.MaxDelay.TotalSeconds))) is { } live ? TypedResults.Ok(live) : TypedResults.NotFound();
+    }
+
+    /// <summary>The file, or a range of it; one that is still being recorded as far as it is written.</summary>
     private static Results<FileStreamHttpResult, NotFound> GetFile(string id, ReplayStore store, HttpContext context)
     {
         if (store.Open(id) is not var (stream, name))

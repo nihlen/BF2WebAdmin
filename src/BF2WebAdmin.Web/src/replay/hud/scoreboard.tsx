@@ -7,7 +7,9 @@ import { useHudState, useScene } from './context'
 export function Scoreboard() {
   const { match } = useScene()
   const crews = useHudState((s) => s.crews?.map((c) => ({ name: c.name, team: c.team, score: match.rounds.length ? c.score : null, alive: c.alive })))
-  const { round, clock, live, replaying } = useHudState((s) => ({ round: s.round, clock: Math.floor(s.roundClock / 30), live: s.live, replaying: s.replaying }))
+  const { round, clock, live, replaying, stream } = useHudState((s) => ({ round: s.round, clock: Math.floor(s.roundClock / 30), live: s.live, replaying: s.replaying, stream: s.stream !== null }))
+  // Of a recording that still runs, the rounds up to the live point
+  const begun = useHudState((s) => match.rounds.filter((r) => r.start <= s.end).length)
   if (!crews) return null
   const info = match.rounds[round]
 
@@ -18,21 +20,22 @@ export function Scoreboard() {
         <div className="flex w-[104px] flex-col items-center justify-center bg-[#eef1f6] px-2 py-1 text-[#0c0f14] max-sm:w-[72px]" aria-live="off">
           <span className="text-[22px] leading-none font-semibold tracking-tight max-sm:text-[17px]">{match.rounds.length ? formatTicks(Math.max(clock, 0) * 30) : 'Live'}</span>
           <span className="mt-0.5 text-[11px] leading-none font-medium text-[#4a5261]">
-            {replaying ? 'Replay' : info ? (live ? <>Round {info.number}{match.rounds.at(-1)!.number === match.rounds.length && <span className="max-sm:hidden"> of {match.rounds.length}</span>}</> : 'Round over') : match.rounds.length ? 'Warm-up' : 'No rounds'}
+            {replaying ? 'Replay' : info ? (live ? <>Round {info.number}{!stream && match.rounds.at(-1)!.number === match.rounds.length && <span className="max-sm:hidden"> of {match.rounds.length}</span>}</> : 'Round over') : match.rounds.length ? 'Warm-up' : 'No rounds'}
           </span>
         </div>
         {hasPlayers(match.crews[1]) && <Side crew={crews[1]} index={1} />}
       </div>
       {match.scoreFrom > 0 && <span className="mt-1 text-[11.5px] text-white/80 [text-shadow:0_1px_3px_#000]">Score since round {match.scoreFrom}</span>}
-      {match.rounds.length > 1 && (
-        <ol className="mt-1.5 flex w-full justify-center gap-1 px-2 max-sm:gap-0.5" aria-label="Rounds">
-          {match.rounds.map((r) => {
+      {begun > 1 && (
+        // As wide as the names above, however many rounds
+        <ol className={cn('mt-1.5 flex w-0 min-w-full justify-center px-2', begun > 40 ? 'gap-px' : 'gap-1 max-sm:gap-0.5')} aria-label="Rounds">
+          {match.rounds.slice(0, begun).map((r) => {
             const done = r.index < round || (r.index === round && !live)
             const team = r.winner === 0 || r.winner === 1 ? r.teams[r.winner] : 0
             return (
               <li
                 key={r.index}
-                className={cn('h-1.5 w-5 min-w-[3px] rounded-[1px] bg-white/25', r.index === round && live && 'bg-white')}
+                className={cn('h-1.5 w-5 min-w-0 rounded-[1px] bg-white/25', r.index === round && live && 'bg-white')}
                 style={done && team ? { background: teamVar(team) } : undefined}
                 title={`Round ${r.number}`}
               />

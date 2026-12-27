@@ -1,7 +1,10 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '@/api/client'
-import { readReplay } from './read'
-import type { Replay, ReplaySummary } from './types'
+import type { LiveSource, LiveStatus } from './live'
+import type { Opened } from './player'
+import { prepare } from './prepare'
+import { readLive, readReplay } from './read'
+import type { ReplaySummary } from './types'
 
 // The replays' web API (docs/replays.md) and the ways a replay is opened: from the server, or a file of the visitor's own.
 
@@ -63,16 +66,6 @@ export function useDeleteReplay() {
   })
 }
 
-/** A recording that still runs, for its new minutes: its summary every 10 seconds until it has ended */
-export const useGrowingReplay = (id: string, growing: boolean) =>
-  useQuery({
-    queryKey: ['replay', id],
-    queryFn: () => json<ReplaySummary>(`/api/replays/${encodeURIComponent(id)}`),
-    enabled: growing && id !== LOCAL_ID && !isMockId(id),
-    retry: false,
-    refetchInterval: (q) => (q.state.data?.endedAt ? false : 10_000),
-  })
-
 export const replayFileUrl = (id: string) => `/api/replays/${encodeURIComponent(id)}/file`
 
 const recordingQuery = (serverId: string) =>
@@ -114,19 +107,27 @@ export const LOCAL_ID = 'local'
 let localFile: File | null = null
 export const setLocalReplay = (file: File) => (localFile = file)
 
+/** A running recording for the admins: without a delay, so about a minute behind the game */
+const liveSource = (id: string): LiveSource => ({
+  status: (signal) => json<LiveStatus>(`/api/replays/${encodeURIComponent(id)}/live`, { signal }),
+  bytes: async (from, to, signal) => new Uint8Array(await (await request(replayFileUrl(id), { signal, headers: { Range: `bytes=${from}-${to - 1}` } })).arrayBuffer()),
+})
+
 /** Loads and decodes a replay */
-export async function openReplay(id: string, signal: AbortSignal, onProgress: (share: number) => void): Promise<Replay> {
+export async function openReplay(id: string, signal: AbortSignal, onProgress: (share: number) => void): Promise<Opened> {
   if (isMockId(id)) {
     const { createMockReplay } = await import('./mock')
     onProgress(1)
     const replay = createMockReplay()
     // mock-<map>: the same match on another map
     if (id.startsWith('mock-') && !/^mock-\d+$/.test(id)) replay.head.map = id.slice(5)
-    return replay
+    return prepare(replay)
   }
   if (id === LOCAL_ID) {
     if (!localFile) throw new Error('A file from your computer is only kept until the page is reloaded. Open it again.')
     return readReplay(new Response(localFile), signal, onProgress)
   }
+  const summary = await json<ReplaySummary>(`/api/replays/${encodeURIComponent(id)}`, { signal })
+  if (!summary.endedAt) return readLive(liveSource(id), signal, onProgress)
   return readReplay(await request(replayFileUrl(id), { signal }), signal, onProgress)
 }

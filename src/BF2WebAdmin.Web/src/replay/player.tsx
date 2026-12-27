@@ -1,5 +1,5 @@
 import { ArrowLeft } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { isSpectatorMoveKey, SPECTATOR_KEYS } from '@/viewer/keys'
@@ -16,18 +16,22 @@ import { type HudMode, HudModeNote, hudModes } from '@/replay/hud/hud-mode'
 import { Minimap } from '@/replay/hud/minimap'
 import { HelpPanel, MissilePanel, StatsPanel, ViewPanel } from '@/replay/hud/panels'
 import { RoundBanner, Scoreboard } from '@/replay/hud/scoreboard'
-import { crewTitles } from '@/replay/match'
+import type { LiveFeed } from '@/replay/live'
+import { crewTitles, roundByNumber } from '@/replay/match'
+import type { Prepared } from '@/replay/prepare'
 import { ReplayScene } from '@/replay/scene'
 import { getSettings, subscribeSettings, updateSettings, useSettings } from '@/replay/settings'
-import type { Replay } from '@/replay/types'
 import { readUrlState, writeUrlState } from '@/replay/url-state'
 import '@/replay/replay.css'
 
 type Loading = { replay: number; map: number; models: number; title: string }
 
+/** live: the recording still runs, and more of it comes from here */
+export type Opened = Prepared & { live?: LiveFeed }
+
 export type PlayerProps = {
   /** Loads the recording, once: another recording is another player (key) */
-  open: (signal: AbortSignal, onProgress: (share: number) => void) => Promise<Replay>
+  open: (signal: AbortSignal, onProgress: (share: number) => void) => Promise<Opened>
   /** The site's name, after the match's in the title */
   site: string
   /** The way out, a button in the corner; without it there is none */
@@ -36,8 +40,6 @@ export type PlayerProps = {
   chat?: boolean
   /** The page's address follows what is shown, so it and the copied link open the same moment */
   linked?: boolean
-  /** Under the back button, inside the scene's context */
-  corner?: ReactNode
   /** The scene once it plays, to steer it from outside; null when it goes */
   onScene?: (scene: ReplayScene | null) => void
 }
@@ -60,16 +62,21 @@ export function ReplayPlayer(props: PlayerProps) {
     const abort = new AbortController()
     let created: ReplayScene | null = null
     const run = async () => {
-      const replay = await open(abort.signal, (share) => setLoading((l) => ({ ...l, replay: share })))
+      const { live, ...prepared } = await open(abort.signal, (share) => setLoading((l) => ({ ...l, replay: share })))
       if (abort.signal.aborted || !container.current) return
-      created = new ReplayScene(container.current, replay, getSettings())
+      created = new ReplayScene(container.current, prepared, getSettings(), live?.edge)
       created.onLost = () => setError(new Error('The graphics card stopped drawing. Reload the page to go on, with Low quality if it happens again.'))
       const names = crewTitles(created.match).join(' vs ')
-      setLoading((l) => ({ ...l, title: [names, mapTitle(replay.head.map)].filter(Boolean).join(', ') }))
+      setLoading((l) => ({ ...l, title: [names, mapTitle(prepared.replay.head.map)].filter(Boolean).join(', ') }))
+      // It opens at the live point, and a link at its moment
+      if (live) created.clock.goLive()
       restoreFromUrl(created)
       setScene(created)
       await created.load((p) => setLoading((l) => ({ ...l, ...p })), abort.signal)
-      if (!abort.signal.aborted) setReady(true)
+      if (abort.signal.aborted) return
+      setReady(true)
+      const { extend } = created
+      await live?.follow(abort.signal, extend)
     }
     run().catch((e: unknown) => {
       if (abort.signal.aborted) return
@@ -147,13 +154,16 @@ function LoadError({ error, back }: { error: unknown; back: PlayerProps['back'] 
 function restoreFromUrl(scene: ReplayScene) {
   const { tick, round, player, camera, shot, paused } = readUrlState(location.search)
   if (tick !== null) scene.clock.seek(scene.replay.startTick + tick)
-  else if (round !== null) scene.seekRoundIndex(scene.match.rounds.findIndex((r) => r.number === round))
+  else if (round !== null) scene.seekRoundIndex(roundByNumber(scene.match, round))
   // The camera around a hit has no button of its own
   const mode = camera === 'impact' ? camera : cameras.find((c) => c.mode === camera)?.mode
   if (mode || player >= 0) scene.setCamera(mode ?? 'pov', player >= 0 ? player : undefined)
   if (shot !== null && scene.match.launches[shot]) scene.selectLaunch(shot)
   scene.startPaused = paused
 }
+
+/** At the live point the address is the match's alone: opened again it is live again */
+const liveUrl = () => `${location.origin}${location.pathname}`
 
 export function stateUrl(scene: ReplayScene) {
   const query = writeUrlState({
@@ -176,7 +186,7 @@ function download(blob: Blob, name: string) {
 /** Tab held longer than this only shows the scoreboard for as long */
 const TAB_HOLD_MS = 300
 
-function Hud({ back, chat = true, linked = true, corner }: PlayerProps) {
+function Hud({ back, chat = true, linked = true }: PlayerProps) {
   const scene = useScene()
   const settings = useSettings()
   // A link to a missile opens with its numbers
@@ -210,8 +220,8 @@ function Hud({ back, chat = true, linked = true, corner }: PlayerProps) {
   // The game's own HUD is in the picture: what is at the bottom moves above its bars
   const [gameHud, setGameHud] = useState(false)
   const controls = useRef<HTMLDivElement>(null)
-  const { playing, camera, player, launch, still } = useHudState((s) => ({
-    playing: s.playing, camera: s.camera, player: s.observed?.id ?? -1, launch: s.launch, still: s.playing ? -1 : s.tick,
+  const { playing, camera, player, launch, still, following } = useHudState((s) => ({
+    playing: s.playing, camera: s.camera, player: s.observed?.id ?? -1, launch: s.launch, still: s.playing ? -1 : s.tick, following: s.stream?.following ?? false,
   }))
   const { replay, match } = scene
 
@@ -220,9 +230,9 @@ function Hud({ back, chat = true, linked = true, corner }: PlayerProps) {
   // The address follows what is shown when the picture stands still or the camera changes, not while it plays
   useEffect(() => {
     if (!linked) return
-    const timer = setTimeout(() => history.replaceState(history.state, '', stateUrl(scene)), 400)
+    const timer = setTimeout(() => history.replaceState(history.state, '', scene.clock.following ? liveUrl() : stateUrl(scene)), 400)
     return () => clearTimeout(timer)
-  }, [scene, playing, camera, launch, still, linked])
+  }, [scene, playing, camera, launch, still, following, linked])
 
   const toggleFullscreen = useCallback(() => {
     if (document.fullscreenElement) void document.exitFullscreen()
@@ -342,10 +352,17 @@ function Hud({ back, chat = true, linked = true, corner }: PlayerProps) {
       tab = null
     }
 
+    // A button that was clicked has the focus too, and counts as :focus-visible from the first key on
+    let clicked: Element | null = null
+    const press = (e: PointerEvent) => {
+      clicked = e.target instanceof Element ? e.target.closest('button') : null
+    }
+
     const down = (e: KeyboardEvent) => {
       // An open menu has the keys
       if (e.ctrlKey || e.metaKey || (e.target instanceof Element && e.target.closest('[role=menu]'))) return
       // Shift and Tab still goes through the buttons, for those who play without a mouse
+      if (e.code === 'Tab' && e.shiftKey) clicked = null
       if (e.code === 'Tab' && !e.altKey && !e.shiftKey) {
         e.preventDefault()
         if (e.repeat) return
@@ -365,8 +382,8 @@ function Hud({ back, chat = true, linked = true, corner }: PlayerProps) {
         return
       }
       if (e.altKey) return
-      // A focused button keeps Enter and space for itself
-      const onButton = e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible')
+      // A button reached with the keyboard keeps Enter and space for itself
+      const onButton = e.target instanceof HTMLButtonElement && e.target !== clicked && e.target.matches(':focus-visible')
       if (onButton && (e.code === 'Space' || e.code === 'Enter')) return
       if (e.target instanceof HTMLInputElement && e.target.type === 'range' && e.code.startsWith('Arrow')) return
       const mode = byKey.get(e.code)
@@ -397,6 +414,7 @@ function Hud({ back, chat = true, linked = true, corner }: PlayerProps) {
           case 'Minus': scene.changeFlySpeed(0.7); break
           case 'Equal': scene.changeFlySpeed(1.4); break
           case 'Enter': toggleFullscreen(); break
+          case 'End': clock.goLive(); break
           case 'Escape':
             if (document.querySelector('[data-replay-panel]')) close()
             else if (hudNow.current !== 'full') showHud('full')
@@ -410,16 +428,18 @@ function Hud({ back, chat = true, linked = true, corner }: PlayerProps) {
     const up = (e: KeyboardEvent) => {
       scene.setKey(e.code, false)
       if (e.code === 'Tab') releaseTab(false)
-      if (e.code === 'AltLeft' || e.code === 'AltRight') e.preventDefault()
+      if (e.code === 'AltLeft' || e.code === 'AltRight' || (e.code === 'Space' && e.target === clicked)) e.preventDefault()
     }
     const blur = () => {
       scene.clearKeys()
       releaseTab(true)
     }
+    window.addEventListener('pointerdown', press, true)
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
     window.addEventListener('blur', blur)
     return () => {
+      window.removeEventListener('pointerdown', press, true)
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
       window.removeEventListener('blur', blur)
@@ -450,7 +470,6 @@ function Hud({ back, chat = true, linked = true, corner }: PlayerProps) {
               )}
               <span className="text-[13px] font-medium text-white/85 [text-shadow:0_1px_3px_#000] max-xl:hidden">{mapTitle(replay.head.map)}</span>
             </div>
-            {corner}
             {settings.minimap && <Minimap className="pointer-events-auto replay-minimap cursor-pointer rounded-md ring-1 ring-white/12" />}
           </div>
 

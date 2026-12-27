@@ -54,12 +54,18 @@ export type HudState = {
   /** Metres between the crews and seconds a TV missile needs for them, null out of its reach */
   range: { distance: number; seconds: number | null } | null
   launch: number | null
+  /** Counts how often the recording has grown while it is watched */
+  version: number
+  /** The last tick to go to: the recording's, or the live point to the second */
+  end: number
+  /** The recording still runs: whether the picture is at the live point, and the seconds behind it. waiting: the next piece is late */
+  stream: { following: boolean; behind: number; waiting: boolean } | null
   fps: number
 }
 
 export const initialHud: HudState = {
   ready: false, tick: 0, playing: false, speed: 1, effectiveSpeed: 1, replaying: false, loop: null, loopStart: null, round: -1, roundClock: 0, live: false, crews: null, kills: [], chat: [],
-  banner: null, camera: 'follow', shot: 'chase', cameraLabel: '', observed: null, range: null, launch: null, fps: 0,
+  banner: null, camera: 'follow', shot: 'chase', cameraLabel: '', observed: null, range: null, launch: null, version: 0, end: 0, stream: null, fps: 0,
 }
 
 export class HudStore {

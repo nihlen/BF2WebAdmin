@@ -106,9 +106,39 @@ Signed in like the rest of `/api`.
 | `GET /api/replays?serverId=&map=&player=&skip=&take=` | `{ items: ReplaySummary[], total }`, newest first |
 | `GET /api/replays/{id}` | `ReplaySummary` |
 | `GET /api/replays/{id}/file` | the file (`application/octet-stream`, ranges supported); while recording, what is written so far |
+| `GET /api/replays/{id}/live?delaySeconds=` | how far a running recording may be watched: [Watching live](#watching-live) |
 | `DELETE /api/replays/{id}` | deletes the file |
 | `GET /api/servers/{serverId}/recording` | `{ state: 'idle' \| 'armed' \| 'recording', replayId, startedAt, trigger, autoRecord }` |
 | `POST /api/servers/{serverId}/recording` | body `{ action: 'start' \| 'stop' \| 'mark', label? }`, answers the state |
+
+### Watching live
+
+A recording that still runs is watched like a live stream: the player opens at the live point and stays there; the
+timeline goes back to any moment before it, and "Live" (or `End`) returns. Someone who watches must not be able to tell a
+player what the enemy does now, so another site shows it later than WebAdmin's admins see it, and **the delay is the
+server's**: `/live` says how much of the file is that old, and only that much may be given out.
+
+`GET /api/replays/{id}/live?delaySeconds=120` (0 to 600) answers:
+
+| Field | Meaning |
+|---|---|
+| `sizeBytes` | the first so many bytes of the file are at least the delay old, and end after a whole piece; 0: none yet |
+| `endTick`, `durationSeconds`, `rounds` | the last tick in them, its time and the rounds until there |
+| `ageSeconds` | how long ago `endTick` was |
+| `behindSeconds` | how far behind the game the live point is: the delay, the minute a piece is long, and 10 s |
+| `nextSeconds` | when there will be more |
+| `ended` | the recording is over and this is all of it |
+
+The file grows by a piece (`SEGM` and `EVNT`) a minute, so the live point is a minute more than the delay behind: at that
+distance the next piece is there before it is needed. With 120 s it is a little over three minutes behind the game. The end
+of a recording comes as late as everything else in it. A server that gives the file to others asks `/live` and cuts the
+file at `sizeBytes`; it must not pass on `/file` or a summary of a recording that runs, nor of one that ended less than the
+delay ago, for these have everything.
+
+In the browser `src/replay/live.ts` asks `/live`, gets the new bytes with a range request and decodes them in a worker
+(`live-worker.ts`), so that the picture does not stop; `ReplayScene.extend` then goes on with the longer recording. The live
+point moves with the clock on the wall. When a piece is late it waits, and when the recording ends it becomes an ordinary
+replay. The scoreboard, the missiles and the statistics know only what is before the live point.
 
 ## What the player makes of it
 
@@ -199,8 +229,9 @@ them too. As a CSS filter with the grain on the HUD's canvas they took Firefox d
 
 ### The player on another site
 
-`src/replay/player.tsx` (`ReplayPlayer`) knows nothing of the admin UI: it gets a function that loads the recording, a way
-back, and whether to show the chat. `src/pages/replay.tsx` is WebAdmin's page around it. **BF2v2 has a copy** of it, made by
+`src/replay/player.tsx` (`ReplayPlayer`) knows nothing of the admin UI: it gets a function that loads the recording
+(`readReplay` for a finished one, `readLive` for one that runs, both in `read.ts`), a way back, and whether to show the
+chat. `src/pages/replay.tsx` is WebAdmin's page around it. **BF2v2 has a copy** of it, made by
 `npm run sync-replay-player` in its `app/`, which follows the imports of `player.tsx` and `read.ts`: copy it again after a
 change to the player, and before WebAdmin records in a changed format. What the player imports must stay free of the web
 API, the router and the hub, and `src/lib/static-assets.ts` is replaced there: a new export in it is needed there too.

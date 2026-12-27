@@ -1931,6 +1931,47 @@
         }
       }
     },
+    "/api/replays/{id}/live": {
+      "get": {
+        "tags": [
+          "Replays"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "delaySeconds",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayLive"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
     "/api/replays/{id}/file": {
       "get": {
         "tags": [
@@ -4732,6 +4773,55 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "ReplayLive": {
+        "required": [
+          "sizeBytes",
+          "endTick",
+          "ageSeconds",
+          "behindSeconds",
+          "nextSeconds",
+          "ended",
+          "durationSeconds",
+          "rounds"
+        ],
+        "type": "object",
+        "properties": {
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "endTick": {
+            "type": "integer",
+            "format": "uint32"
+          },
+          "ageSeconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "behindSeconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "nextSeconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "ended": {
+            "type": "boolean"
+          },
+          "durationSeconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "rounds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
           }
         }
       },

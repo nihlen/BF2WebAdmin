@@ -24,22 +24,24 @@ import { disposeTree } from '@/viewer/world'
 import { MissileAnalysis } from './analysis'
 import { type Arena, loadArena } from './arena'
 import { applyFrame, type CameraMode, type Frame, LOOK_SMOOTHING, makeFrame, missilePose, OrbitInput, type RigContext, Rigs } from './cameras'
-import { builtObjects } from './built'
+import { type BuiltObject, builtObjects } from './built'
+import { BuiltModels } from './built-models'
 import { type ClockEvent, PlaybackClock } from './clock'
 import { PARTS_COLOR, teamColor, TESTED_COLOR } from './colors'
-import { planShots, type Shot, shotAt } from './director'
+import { continueShots, planShots, type Shot, shotAt } from './director'
 import { Effects } from './effects'
 import { type HeliModel, loadModels, type Models } from './helis'
 import { Flash } from './flash'
 import { plainText } from './format-text'
 import { type HullMesh, hullMesh, measureHulls } from './hull'
 import { type HudCrew, type HudObserved, HudStore, initialHud } from './hud-store'
-import { buildMatch, crewIndexOf, damageTaken, hitTarget, isAttackHeli, type Launch, launchKeyTick, type Match, rideEnd, roundIndexAt, scoreAt, shortName, TV_RELOAD_TICKS } from './match'
+import { crewIndexOf, damageTaken, hitTarget, isAttackHeli, type Launch, launchKeyTick, type Match, rideEnd, roundIndexAt, scoreAt, shortName, TV_RELOAD_TICKS } from './match'
+import type { LiveEdge } from './live'
 import { Ribbon, setRibbonResolution } from './ribbon'
 import { type Settings, withoutOverlays } from './settings'
-import { settleReplay } from './settle'
 import { TvCursors } from './tv-cursor'
 import { TvPicture } from './tv-picture'
+import type { Prepared } from './prepare'
 import { type Replay, TICK_RATE, type VehicleTrack } from './types'
 import { makePose, ReplayWorld } from './world'
 
@@ -87,10 +89,11 @@ const _ray = new Vector3()
 const _points = Array.from({ length: TRAIL_POINTS }, () => new Vector3())
 
 export class ReplayScene {
-  readonly replay: Replay
-  readonly match: Match
-  readonly world: ReplayWorld
-  private readonly cursors: TvCursors
+  /** A recording that still runs grows (`extend`): these are then others */
+  replay: Replay
+  match: Match
+  world: ReplayWorld
+  private cursors: TvCursors
   readonly clock: PlaybackClock
   readonly hud = new HudStore()
   shots: Shot[]
@@ -139,6 +142,7 @@ export class ReplayScene {
   private disposed = false
   private hidden = false
   private pausedByHiding = false
+  private followedLive = false
   private readonly frame = makeFrame()
   private readonly blendFrom = makeFrame()
   private blend = 1
@@ -149,21 +153,21 @@ export class ReplayScene {
   private slowFrames = 0
   /** Where the auto-director's `impact` shot turns to */
 
-  constructor(container: HTMLElement, replay: Replay, settings: Settings) {
-    replay = settleReplay(replay)
+  constructor(container: HTMLElement, { replay, match }: Prepared, settings: Settings, live: LiveEdge | null = null) {
+    this.live = live
     this.container = container
     this.replay = replay
     this.preferences = settings
     this.settings = settings
-    this.match = buildMatch(replay)
+    this.match = match
     this.world = new ReplayWorld(replay, this.match)
     this.cursors = new TvCursors(replay.tvAims)
     this.shots = this.plan()
     this.player = this.firstPlayer()
     this.clock = new PlaybackClock(replay.startTick, replay.endTick)
-    this.clock.dead = this.match.dead
-    this.clock.slow = this.match.kills.map((k) => ({ from: k.t - TICK_RATE * 0.9, to: k.t + TICK_RATE * 0.6 }))
+    this.timeKills()
     this.clock.tick = this.match.firstAction
+    this.moveLive(performance.now())
     this.clock.onEvent = (event) => {
       if (event === 'seek' || event === 'loop' || event === 'skip' || event === 'replayEnd') this.jumped = true
       this.lastHud = 0
@@ -199,6 +203,97 @@ export class ReplayScene {
     document.addEventListener('visibilitychange', this.onVisibility)
   }
 
+  private timeKills() {
+    this.clock.dead = this.match.dead
+    this.clock.slow = this.match.kills.map((k) => ({ from: k.t - TICK_RATE * 0.9, to: k.t + TICK_RATE * 0.6 }))
+  }
+
+  /** The live point moves on with the time, not with the frames */
+  private moveLive(now: number) {
+    if (!this.live) return
+    this.clock.setEnd(this.live.tickAt(now), !this.live.over)
+    if (this.live.over) this.live = null
+  }
+
+  /**
+   * The same recording with what was written since. Everything before is as it was (the ids, the missiles' and kills'
+   * numbers), so the view, the picked missile and the panels go on
+   */
+  readonly extend = async ({ replay, match }: Prepared) => {
+    const before = this.match.launches
+    const fresh = match.launches.filter((l, i) => {
+      const old = before[i]
+      const same = old && old.start === l.start && old.end === l.end && old.owner === l.owner
+      if (same) l.closest = old.closest
+      return !same
+    })
+    await measureHulls(fresh, replay, hullsOf(this.hitboxes))
+    if (this.disposed) return
+    const end = this.replay.endTick
+    this.replay = replay
+    this.match = match
+    this.world = new ReplayWorld(replay, match)
+    this.cursors = new TvCursors(replay.tvAims)
+    this.profile = null
+    this.timeKills()
+    this.shots = continueShots(this.shots, this.plan(), this.clock.tick, end)
+    // The helicopters in the picture stay: each has its longer track
+    const views = [...this.vehicles.values()]
+    this.vehicles.clear()
+    for (const view of views) {
+      const track = replay.vehicles.find((v) => v.id === view.track.id && v.template === view.track.template)
+      if (track) this.vehicles.set(track, Object.assign(view, { track }))
+      else this.removeVehicle(view.track, view)
+    }
+    // Sized for the flights as they were
+    for (const trail of this.missileTrails.values()) trail.dispose()
+    this.missileTrails.clear()
+    this.effects?.setTracks(replay, (track, tick) => this.world.rotor(track, tick).running)
+    if (this.flash) {
+      this.flash.dispose()
+      this.flash = new Flash(match.launches)
+      this.scene.add(this.flash.mesh)
+    }
+    if (this.launch) {
+      this.launch = match.launches[this.launch.index]
+      if (this.analysis && this.models) {
+        this.analysis.dispose()
+        this.analysis = new MissileAnalysis(this.launch, this.world, this.models, this.hitboxes)
+        this.scene.add(this.analysis.group)
+      }
+    }
+    this.version++
+    this.lastHud = 0
+    await this.extendBuilt()
+  }
+
+  /** What the map builder put up or took away since: the map has what stood there when it was loaded */
+  private async extendBuilt() {
+    const now = builtObjects(this.replay)
+    this.built.forEach((o, i) => (o.to = now[i].to))
+    const added = now.slice(this.built.length)
+    if (!added.length) return
+    this.built.push(...added)
+    const models = await BuiltModels.load(added).catch((e: unknown) => {
+      console.warn('[replay] no models of what was built since', e)
+      return null
+    })
+    if (!models) return
+    if (this.disposed) {
+      models.dispose()
+      return
+    }
+    this.builtSince.push(models)
+    this.scene.add(models.group)
+    models.group.updateMatrixWorld(true)
+  }
+
+  private built: BuiltObject[] = []
+  private readonly builtSince: BuiltModels[] = []
+  private live: LiveEdge | null
+  /** Counts the times it has grown: the HUD draws again with each */
+  private version = 0
+
   /** Loads the map and the models, then starts the frame loop */
   async load(onProgress: (progress: LoadProgress) => void, signal: AbortSignal) {
     const progress: LoadProgress = { map: 0, models: 0 }
@@ -211,8 +306,9 @@ export class ReplayScene {
       return new Map() as HitboxSet
     })
     const { background } = this.scene
+    this.built = builtObjects(this.replay)
     const [arena, models] = await Promise.allSettled([
-      loadArena(this.replay.head.map, builtObjects(this.replay), this.scene, this.renderer, report('map'), signal),
+      loadArena(this.replay.head.map, [...this.built], this.scene, this.renderer, report('map'), signal),
       loadModels(this.renderer, report('models'), signal),
     ])
     if (this.disposed || signal.aborted) {
@@ -241,6 +337,7 @@ export class ReplayScene {
     this.scene.add(this.flash.mesh)
     if (!this.scene.environment) this.addEnvironment()
     if (this.launch) this.selectLaunch(this.launch.index)
+    this.moveLive(performance.now())
     this.lastTick = this.clock.tick
     this.lastTime = performance.now()
     // The first picture with everything in it, and its shaders, before the loading screen goes
@@ -253,7 +350,8 @@ export class ReplayScene {
     if (this.disposed) return
     this.lastTime = performance.now()
     this.jumped = true
-    if (!this.startPaused) this.clock.play()
+    if (this.startPaused) this.clock.pause()
+    else this.clock.play()
     this.frameHandle = requestAnimationFrame(this.animate)
   }
 
@@ -443,7 +541,7 @@ export class ReplayScene {
     const lead = 4 * TICK_RATE
     const { kills } = this.match
     const at = this.clock.tick
-    const kill = direction > 0 ? kills.find((k) => k.t - lead > at + 1) : kills.findLast((k) => k.t < at - TICK_RATE)
+    const kill = direction > 0 ? kills.find((k) => k.t - lead > at + 1 && k.t <= this.clock.end) : kills.findLast((k) => k.t < at - TICK_RATE)
     if (kill) this.clock.seek(kill.t - lead)
   }
 
@@ -535,11 +633,14 @@ export class ReplayScene {
     this.hidden = document.hidden
     if (this.hidden) {
       this.pausedByHiding = this.clock.playing
+      this.followedLive = this.clock.following
       if (this.clock.playing) this.clock.pause()
       this.clearKeys()
     } else {
       this.lastTime = performance.now()
-      if (this.pausedByHiding) this.clock.play()
+      this.moveLive(this.lastTime)
+      if (this.pausedByHiding && this.followedLive && this.live) this.clock.goLive()
+      else if (this.pausedByHiding) this.clock.play()
       this.pausedByHiding = false
     }
   }
@@ -554,6 +655,7 @@ export class ReplayScene {
     if (this.frameTimes.length > 120) this.frameTimes.shift()
     this.adaptResolution(elapsed)
 
+    this.moveLive(now)
     this.clock.advance(dtMs)
     const { tick } = this.clock
     const dt = (tick - this.lastTick) / TICK_RATE
@@ -579,6 +681,7 @@ export class ReplayScene {
     if (this.settings.effects && !(this.analysis && !this.clean)) this.flash?.update(tick, this.camera.position, own ? (this.frame.riding?.owner ?? this.observedId) : -1)
     else if (this.flash) this.flash.mesh.visible = false
     this.arena?.update(this.camera, dtMs / 1000, tick)
+    for (const models of this.builtSince) models.update(tick)
     this.hideCursor()
     this.render()
     this.updatePlates(tick)
@@ -1098,6 +1201,9 @@ export class ReplayScene {
       observed,
       range,
       launch: this.launch?.index ?? null,
+      version: this.version,
+      end: clock.live ? Math.floor(clock.end / TICK_RATE) * TICK_RATE : clock.end,
+      stream: clock.live ? { following: clock.following, behind: Math.round((clock.end - tick) / TICK_RATE), waiting: clock.following && (this.live?.waiting ?? false) } : null,
       fps: Math.round(1000 / Math.max(this.averageFrameMs, 1)),
     })
   }
@@ -1165,6 +1271,7 @@ export class ReplayScene {
     this.flash?.dispose()
     this.tvPicture.dispose()
     this.arena?.dispose()
+    for (const models of this.builtSince) models.dispose()
     this.models?.dispose()
     this.scene.environment?.dispose()
     this.renderer.dispose()

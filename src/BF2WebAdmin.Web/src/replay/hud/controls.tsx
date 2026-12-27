@@ -37,6 +37,7 @@ import { cn } from '@/lib/utils'
 import type { CameraMode } from '../cameras'
 import { SPEEDS } from '../clock'
 import { formatTicks } from '../format-text'
+import { TICK_RATE } from '../types'
 import { useHudState, useScene } from './context'
 import { Timeline } from './timeline'
 
@@ -107,6 +108,7 @@ export function Controls({
           </button>
           <Btn label="Next round (])" onClick={() => scene.seekRound(1)}><SkipForward /></Btn>
           <TimeReadout />
+          <LiveButton />
           <select
             className="replay-btn !min-w-[58px] appearance-none bg-white/8 text-center [&>option]:bg-[#141821]"
             aria-label="Speed"
@@ -219,11 +221,33 @@ export function Btn({ label, title, pressed, className, ...props }: { label: str
   return <button type="button" aria-label={label} title={title ?? label} aria-pressed={pressed} className={cn('replay-btn', className)} {...props} />
 }
 
+/** Of a recording that still runs: lit at the live point, else how far behind it the picture is and the way back */
+function LiveButton() {
+  const { clock } = useScene()
+  const stream = useHudState((s) => s.stream)
+  if (!stream) return null
+  const { following, behind, waiting } = stream
+  return (
+    <button
+      type="button"
+      className="replay-btn mr-1 bg-white/8"
+      aria-label={following ? 'You are watching live' : `${formatTicks(behind * TICK_RATE)} behind: go to live (End)`}
+      title={following ? (waiting ? 'Waiting for the next minute: it goes on by itself' : 'You are watching live') : 'Go to live (End)'}
+      onClick={() => clock.goLive()}
+    >
+      <span className={cn('size-2 rounded-full', following ? 'bg-[#ff3b30]' : 'bg-white/45', waiting && 'animate-pulse')} />
+      <span className="font-semibold">Live</span>
+      {!following && behind > 0 && <span className="text-white/65">-{formatTicks(behind * TICK_RATE)}</span>}
+    </button>
+  )
+}
+
 /** The time in the recording, written by the frame loop */
 function TimeReadout() {
   const scene = useScene()
   const ref = useRef<HTMLSpanElement>(null)
   const { startTick, endTick } = scene.replay
+  const live = useHudState((s) => s.stream !== null)
   useEffect(() => {
     let shown = ''
     const write = (tick: number) => {
@@ -238,7 +262,7 @@ function TimeReadout() {
   }, [scene, startTick])
   return (
     <span className="mx-2 text-[13px] whitespace-nowrap text-white/60 max-sm:mx-1">
-      <span ref={ref} className="inline-block min-w-[46px] font-semibold text-white" /> / {formatTicks(endTick - startTick)}
+      <span ref={ref} className="inline-block min-w-[46px] font-semibold text-white" />{!live && <> / {formatTicks(endTick - startTick)}</>}
     </span>
   )
 }

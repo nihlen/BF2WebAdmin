@@ -2157,6 +2157,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/replays/{id}/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    delaySeconds?: number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReplayLive"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/replays/{id}/file": {
         parameters: {
             query?: never;
@@ -3349,6 +3395,22 @@ export interface components {
         RecordingRequest: {
             action: string;
             label: null | string;
+        };
+        ReplayLive: {
+            /** Format: int64 */
+            sizeBytes: number;
+            /** Format: uint32 */
+            endTick: number;
+            /** Format: double */
+            ageSeconds: number;
+            /** Format: double */
+            behindSeconds: number;
+            /** Format: double */
+            nextSeconds: number;
+            ended: boolean;
+            /** Format: double */
+            durationSeconds: number;
+            rounds: number[];
         };
         ReplayPage: {
             items: components["schemas"]["ReplaySummary"][];

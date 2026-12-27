@@ -9,6 +9,7 @@ import type {
   Replay,
   ReplayEvent,
   ReplayFoot,
+  ReplayHead,
   ReplayPlayer,
   ReplayRound,
   ShotTrack,
@@ -318,9 +319,12 @@ async function readJson(payload: Uint8Array): Promise<unknown> {
 function readChunks(bytes: Uint8Array) {
   if (bytes.length < 8 || String.fromCharCode(...bytes.subarray(0, 4)) !== 'BF2R') throw new ReplayFormatError('This is not a replay file')
   if (bytes[4] !== 1) throw new ReplayFormatError(`This replay needs a newer viewer (file version ${bytes[4]})`)
+  return chunksFrom(bytes, 8)
+}
+
+function chunksFrom(bytes: Uint8Array, at: number) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const chunks: { type: string; payload: Uint8Array }[] = []
-  let at = 8
   while (at + 12 <= bytes.length) {
     const type = String.fromCharCode(...bytes.subarray(at, at + 4))
     const length = view.getUint32(at + 4, true)
@@ -347,197 +351,222 @@ export async function decodeReplay(bytes: Uint8Array, onProgress?: (fraction: nu
 }
 
 async function decode(bytes: Uint8Array, onProgress?: (fraction: number) => void): Promise<Replay> {
-  const chunks = readChunks(bytes)
-  if (chunks[0]?.type !== 'HEAD') throw new ReplayFormatError('The replay file is empty')
-  const head = readHead(await readJson(chunks[0].payload))
-  const positionUnit = 1 / (head.scale?.position ?? 100)
-  const rotationUnit = 1 / (head.scale?.rotation ?? 50)
-  const healthUnit = 1 / (head.scale?.health ?? 1000)
-  const velocityUnit = 1 / (head.scale?.velocity ?? 10)
-  const distanceUnit = 1 / (head.scale?.distance ?? 10)
-  let foot: ReplayFoot | null = null
-  let endTick = 0
-  const events: ReplayEvent[] = []
-  const strings: string[] = []
-  const stringIndex = new Map<string, number>()
-  const stringOf = (s: string) => {
-    let i = stringIndex.get(s)
+  const decoder = new ReplayDecoder()
+  await decoder.add(bytes, onProgress)
+  return decoder.build()
+}
+
+/**
+ * Reads a file as it grows: `add` takes whole chunks (all there is, then what was written since), `build` gives the
+ * replay so far. Each piece is decoded once
+ */
+export class ReplayDecoder {
+  private head!: ReplayHead
+  private foot: ReplayFoot | null = null
+  private endTick = 0
+  private positionUnit = 0
+  private rotationUnit = 0
+  private healthUnit = 0
+  private velocityUnit = 0
+  private distanceUnit = 0
+  private readonly events: ReplayEvent[] = []
+  private readonly strings: string[] = []
+  private readonly stringIndex = new Map<string, number>()
+  private readonly vehicles = new Map<string, Parts>()
+  private readonly players = new Map<string, Parts>()
+  private readonly aims = new Map<string, Parts>()
+  private readonly tvAims = new Map<string, Parts>()
+  private readonly flights: Parts[] = []
+  private readonly openFlights = new Map<string, Parts>()
+  private readonly shotTracks: RawTrack[] = []
+  private readonly missiles: MissileTrace[] = []
+  /** Of the last segment: its events tell what became of them */
+  private traces: MissileTrace[] = []
+
+  private stringOf(s: string) {
+    let i = this.stringIndex.get(s)
     if (i === undefined) {
-      i = strings.length
-      strings.push(s)
-      stringIndex.set(s, i)
+      i = this.strings.length
+      this.strings.push(s)
+      this.stringIndex.set(s, i)
     }
     return i
   }
 
-  const vehicles = new Map<string, Parts>()
-  const players = new Map<string, Parts>()
-  const aims = new Map<string, Parts>()
-  const tvAims = new Map<string, Parts>()
-  const flights: Parts[] = []
-  const openFlights = new Map<string, Parts>()
-  const shotTracks: RawTrack[] = []
-  const missiles: MissileTrace[] = []
-  let traces: MissileTrace[] = []
-
-  const add = (map: Map<string, Parts>, track: RawTrack) => {
-    if (track.ticks.length === 0) return
-    const id = track.key.join()
-    let parts = map.get(id)
-    if (!parts) map.set(id, (parts = new Parts(track.key)))
-    parts.parts.push(track)
+  private async begin(bytes: Uint8Array) {
+    const chunks = readChunks(bytes)
+    if (chunks[0]?.type !== 'HEAD') throw new ReplayFormatError('The replay file is empty')
+    const head = (this.head = readHead(await readJson(chunks[0].payload)))
+    this.positionUnit = 1 / (head.scale?.position ?? 100)
+    this.rotationUnit = 1 / (head.scale?.rotation ?? 50)
+    this.healthUnit = 1 / (head.scale?.health ?? 1000)
+    this.velocityUnit = 1 / (head.scale?.velocity ?? 10)
+    this.distanceUnit = 1 / (head.scale?.distance ?? 10)
+    return chunks
   }
 
-  let lastYield = performance.now()
-  for (let n = 0; n < chunks.length; n++) {
-    const { type, payload } = chunks[n]
-    if (type === 'FOOT') foot = readFoot(await readJson(payload))
-    else if (type === 'EVNT') {
-      let index = 0
-      for (const e of readEvents(await readJson(payload))) {
-        if (e.k !== 'trace') events.push(e)
-        else if (traces[index]) {
-          traces[index].outcome = e.outcome
-          traces[index].collisions = e.collisions
-          index++
-        }
-      }
-      traces = []
-    } else if (type === 'SEGM') {
-      const segment = decodeSegment(payload)
-      // One after the other, from the head's tick on
-      if (segment.firstTick < (endTick || head.startTick) - MARGIN || segment.lastTick - head.startTick > MAX_TICKS || segment.lastTick < endTick) throw damaged()
-      endTick = segment.lastTick
-      const indices = segment.strings.map(stringOf)
-      const nameOf = (i: number) => {
-        if (indices[i] === undefined) throw damaged()
-        return indices[i]
-      }
-      for (const t of segment.tracks[VEHICLE]) add(vehicles, { ...t, key: [t.key[0], nameOf(t.key[1])] })
-      for (const t of segment.tracks[PLAYER]) add(players, t)
-      for (const t of segment.tracks[AIM]) add(aims, t)
-      for (const t of segment.tracks[TV_AIM]) add(tvAims, t)
-      for (const t of segment.tracks[PROJECTILE]) {
-        const key = [t.key[0], nameOf(t.key[1]), t.key[2]]
-        const id = key.join()
-        for (const flight of splitFlights(t, key)) {
-          const open = openFlights.get(id)
-          if (open && flight.ticks[0] - open.lastTick <= MAX_GAP) open.parts.push(flight)
-          else {
-            const parts = new Parts(key)
-            parts.parts.push(flight)
-            flights.push(parts)
-            openFlights.set(id, parts)
+  async add(bytes: Uint8Array, onProgress?: (fraction: number) => void) {
+    const chunks = this.head ? chunksFrom(bytes, 0) : await this.begin(bytes)
+    let lastYield = performance.now()
+    for (let n = 0; n < chunks.length; n++) {
+      const { type, payload } = chunks[n]
+      if (type === 'FOOT') this.foot = readFoot(await readJson(payload))
+      else if (type === 'EVNT') {
+        let index = 0
+        for (const e of readEvents(await readJson(payload))) {
+          if (e.k !== 'trace') this.events.push(e)
+          else if (this.traces[index]) {
+            this.traces[index].outcome = e.outcome
+            this.traces[index].collisions = e.collisions
+            index++
           }
         }
+        this.traces = []
+      } else if (type === 'SEGM') {
+        const segment = decodeSegment(payload)
+        // One after the other, from the head's tick on
+        if (segment.firstTick < (this.endTick || this.head.startTick) - MARGIN || segment.lastTick - this.head.startTick > MAX_TICKS || segment.lastTick < this.endTick) throw damaged()
+        this.endTick = segment.lastTick
+        const indices = segment.strings.map((x) => this.stringOf(x))
+        const nameOf = (i: number) => {
+          if (indices[i] === undefined) throw damaged()
+          return indices[i]
+        }
+        for (const t of segment.tracks[VEHICLE]) join(this.vehicles, { ...t, key: [t.key[0], nameOf(t.key[1])] })
+        for (const t of segment.tracks[PLAYER]) join(this.players, t)
+        for (const t of segment.tracks[AIM]) join(this.aims, t)
+        for (const t of segment.tracks[TV_AIM]) join(this.tvAims, t)
+        for (const t of segment.tracks[PROJECTILE]) {
+          const key = [t.key[0], nameOf(t.key[1]), t.key[2]]
+          const id = key.join()
+          for (const flight of splitFlights(t, key)) {
+            const open = this.openFlights.get(id)
+            if (open && flight.ticks[0] - open.lastTick <= MAX_GAP) open.parts.push(flight)
+            else {
+              const parts = new Parts(key)
+              parts.parts.push(flight)
+              this.flights.push(parts)
+              this.openFlights.set(id, parts)
+            }
+          }
+        }
+        for (const t of segment.tracks[SHOT]) this.shotTracks.push({ ...t, key: [t.key[0], nameOf(t.key[1]), nameOf(t.key[2])] })
+        this.traces = segment.tracks[TRACE].map((t) => ({
+          id: t.key[0],
+          template: this.strings[nameOf(t.key[1])],
+          shooter: t.key[2],
+          firstTick: t.ticks[0] ?? 0,
+          length: t.ticks.length,
+          pos: interleave(t.columns, 0, 3, this.positionUnit),
+          lag: Uint16Array.from(t.columns[3]),
+          targets: [],
+          outcome: 'miss',
+          collisions: [],
+        }))
+        for (const t of segment.tracks[TRACE_TARGET]) {
+          const trace = this.traces[t.key[0]]
+          // A pose for every tick of its missile
+          if (!trace || trace.length !== t.ticks.length) throw damaged()
+          trace.targets.push({
+            root: t.key[1],
+            template: this.strings[nameOf(t.key[2])],
+            testedPos: interleave(t.columns, 0, 3, this.positionUnit),
+            testedRot: interleave(t.columns, 3, 3, this.rotationUnit),
+          })
+        }
+        this.missiles.push(...this.traces)
       }
-      for (const t of segment.tracks[SHOT]) shotTracks.push({ ...t, key: [t.key[0], nameOf(t.key[1]), nameOf(t.key[2])] })
-      traces = segment.tracks[TRACE].map((t) => ({
-        id: t.key[0],
-        template: strings[nameOf(t.key[1])],
-        shooter: t.key[2],
-        firstTick: t.ticks[0] ?? 0,
-        length: t.ticks.length,
-        pos: interleave(t.columns, 0, 3, positionUnit),
-        lag: Uint16Array.from(t.columns[3]),
-        targets: [],
-        outcome: 'miss',
-        collisions: [],
-      }))
-      for (const t of segment.tracks[TRACE_TARGET]) {
-        const trace = traces[t.key[0]]
-        // A pose for every tick of its missile
-        if (!trace || trace.length !== t.ticks.length) throw damaged()
-        trace.targets.push({
-          root: t.key[1],
-          template: strings[nameOf(t.key[2])],
-          testedPos: interleave(t.columns, 0, 3, positionUnit),
-          testedRot: interleave(t.columns, 3, 3, rotationUnit),
-        })
+      onProgress?.((n + 1) / chunks.length)
+      if (performance.now() - lastYield > 30) {
+        await yieldToPage()
+        lastYield = performance.now()
       }
-      missiles.push(...traces)
-    }
-    onProgress?.((n + 1) / chunks.length)
-    if (performance.now() - lastYield > 30) {
-      await yieldToPage()
-      lastYield = performance.now()
     }
   }
 
-  if (endTick !== 0 && endTick < head.startTick) throw damaged()
-  if (endTick === 0) throw new ReplayFormatError('Nothing is recorded yet. The first minute is written when it is over')
-  events.sort((a, b) => a.t - b.t)
-  missiles.sort((a, b) => a.firstTick - b.firstTick)
+  build(): Replay {
+    if (this.endTick !== 0 && this.endTick < this.head.startTick) throw damaged()
+    if (this.endTick === 0) throw new ReplayFormatError('Nothing is recorded yet. The first minute is written when it is over')
+    this.events.sort((a, b) => a.t - b.t)
+    this.missiles.sort((a, b) => a.firstTick - b.firstTick)
 
-  const vehicleTracks = [...vehicles.values()].map(
-    (p): VehicleTrack => ({
-      id: p.key[0],
-      template: strings[p.key[1]],
-      ticks: p.ticks(),
-      pos: p.floats(0, 3, positionUnit),
-      rot: p.floats(3, 3, rotationUnit),
-      health: p.floats(6, 1, healthUnit),
-      team: p.ints(Uint8Array, 7),
-    }),
-  )
-
-  return {
-    head,
-    foot,
-    startTick: head.startTick,
-    endTick,
-    ...(foot ?? fromEvents(events, endTick)),
-    events,
-    strings,
-    vehicles: vehicleTracks,
-    playerTracks: [...players.values()].map(
-      (p): PlayerTrack => ({
+    const vehicleTracks = [...this.vehicles.values()].map(
+      (p): VehicleTrack => ({
         id: p.key[0],
+        template: this.strings[p.key[1]],
         ticks: p.ticks(),
-        team: p.ints(Uint8Array, 0),
-        life: p.ints(Uint8Array, 1),
-        flags: p.ints(Uint8Array, 2),
-        root: p.ints(Int32Array, 3),
-        seat: p.ints(Uint8Array, 4),
-        view: p.ints(Uint8Array, 5),
-        lag: p.ints(Uint16Array, 6),
-        ping: p.ints(Uint16Array, 7),
-        pos: p.floats(8, 3, positionUnit),
-        rot: p.floats(11, 3, rotationUnit),
+        pos: p.floats(0, 3, this.positionUnit),
+        rot: p.floats(3, 3, this.rotationUnit),
+        health: p.floats(6, 1, this.healthUnit),
+        team: p.ints(Uint8Array, 7),
       }),
-    ),
-    aims: [...aims.values()].map(
-      (p): AimTrack => ({
-        player: p.key[0],
-        ticks: p.ticks(),
-        relative: p.ints(Uint8Array, 0),
-        flags: p.ints(Uint8Array, 1),
-        camPos: p.floats(2, 3, positionUnit),
-        camRot: p.floats(5, 3, rotationUnit),
-        weaponPos: p.floats(8, 3, positionUnit),
-        weaponRot: p.floats(11, 3, rotationUnit),
-      }),
-    ),
-    projectiles: flights
-      .map(
-        (p): ProjectileTrack => ({
+    )
+
+    return {
+      head: this.head,
+      foot: this.foot,
+      startTick: this.head.startTick,
+      endTick: this.endTick,
+      ...(this.foot ?? fromEvents(this.events, this.endTick)),
+      events: [...this.events],
+      strings: [...this.strings],
+      vehicles: vehicleTracks,
+      playerTracks: [...this.players.values()].map(
+        (p): PlayerTrack => ({
           id: p.key[0],
-          template: strings[p.key[1]],
-          owner: p.key[2],
           ticks: p.ticks(),
-          pos: p.floats(0, 3, positionUnit),
-          rot: p.floats(3, 3, rotationUnit),
+          team: p.ints(Uint8Array, 0),
+          life: p.ints(Uint8Array, 1),
+          flags: p.ints(Uint8Array, 2),
+          root: p.ints(Int32Array, 3),
+          seat: p.ints(Uint8Array, 4),
+          view: p.ints(Uint8Array, 5),
+          lag: p.ints(Uint16Array, 6),
+          ping: p.ints(Uint16Array, 7),
+          pos: p.floats(8, 3, this.positionUnit),
+          rot: p.floats(11, 3, this.rotationUnit),
         }),
-      )
-      .sort((a, b) => a.ticks[0] - b.ticks[0]),
-    tvAims: [...tvAims.values()].map((p): TvAimTrack => {
-      const dir = p.floats(3, 3, rotationUnit)
-      for (let at = 0; at < dir.length; at += 3) dir.set(bf2ToLocalFrame(dir[at], dir[at + 1], 0).subarray(6), at)
-      return { player: p.key[0], ticks: p.ticks(), eye: p.floats(0, 3, positionUnit), dir, distance: p.floats(5, 1, distanceUnit) }
-    }),
-    shots: joinShots(shotTracks, vehicleTracks, positionUnit, velocityUnit),
-    missiles,
-  }
+      ),
+      aims: [...this.aims.values()].map(
+        (p): AimTrack => ({
+          player: p.key[0],
+          ticks: p.ticks(),
+          relative: p.ints(Uint8Array, 0),
+          flags: p.ints(Uint8Array, 1),
+          camPos: p.floats(2, 3, this.positionUnit),
+          camRot: p.floats(5, 3, this.rotationUnit),
+          weaponPos: p.floats(8, 3, this.positionUnit),
+          weaponRot: p.floats(11, 3, this.rotationUnit),
+        }),
+      ),
+      projectiles: this.flights
+        .map(
+          (p): ProjectileTrack => ({
+            id: p.key[0],
+            template: this.strings[p.key[1]],
+            owner: p.key[2],
+            ticks: p.ticks(),
+            pos: p.floats(0, 3, this.positionUnit),
+            rot: p.floats(3, 3, this.rotationUnit),
+          }),
+        )
+        .sort((a, b) => a.ticks[0] - b.ticks[0]),
+      tvAims: [...this.tvAims.values()].map((p): TvAimTrack => {
+        const dir = p.floats(3, 3, this.rotationUnit)
+        for (let at = 0; at < dir.length; at += 3) dir.set(bf2ToLocalFrame(dir[at], dir[at + 1], 0).subarray(6), at)
+        return { player: p.key[0], ticks: p.ticks(), eye: p.floats(0, 3, this.positionUnit), dir, distance: p.floats(5, 1, this.distanceUnit) }
+      }),
+      shots: joinShots(this.shotTracks, vehicleTracks, this.positionUnit, this.velocityUnit),
+      missiles: [...this.missiles],
+    }  }
+}
+
+function join(map: Map<string, Parts>, track: RawTrack) {
+  if (track.ticks.length === 0) return
+  const id = track.key.join()
+  let parts = map.get(id)
+  if (!parts) map.set(id, (parts = new Parts(track.key)))
+  parts.parts.push(track)
 }
 
 function interleave(columns: Int32Array[], first: number, size: number, scale: number) {

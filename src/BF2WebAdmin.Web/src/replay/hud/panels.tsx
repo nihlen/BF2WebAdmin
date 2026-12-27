@@ -34,7 +34,9 @@ export function MissilePanel({ onClose }: { onClose: () => void }) {
   const { match, replay } = scene
   const selected = useHudState((s) => s.launch)
   const second = useHudState((s) => Math.floor(s.tick / 15))
-  const tv = useMemo(() => match.launches.filter((l) => l.kind === 'tv'), [match])
+  // Of a recording that still runs, those up to the live point
+  const until = useHudState((s) => (s.stream ? s.end : Infinity))
+  const tv = useMemo(() => match.launches.filter((l) => l.kind === 'tv' && l.end <= until), [match, until])
   const groups = useMemo(() => {
     const map = new Map<number, Launch[]>()
     for (const l of tv) map.set(l.round, [...(map.get(l.round) ?? []), l])
@@ -177,7 +179,11 @@ function AnalysisLegend() {
 
 export function StatsPanel({ onClose }: { onClose: () => void }) {
   const scene = useScene()
-  const { match, replay } = scene
+  const { replay } = scene
+  const whole = scene.match
+  // While the recording runs, the rounds that are over at the live point
+  const over = useHudState((s) => (s.stream ? whole.rounds.filter((r) => r.end <= s.end).length : whole.rounds.length))
+  const match = useMemo(() => (over < whole.rounds.length ? { ...whole, rounds: whole.rounds.slice(0, over) } : whole), [whole, over])
   const stats = useMemo(() => computeStats(replay, match, scene.seaLevel), [replay, match, scene])
   const score = match.rounds.at(-1)?.after ?? [0, 0]
   const share = (hits: number, shots: number) => (shots ? `${hits}/${shots}` : '0')
@@ -315,7 +321,7 @@ export function ViewPanel({ onClose, chat }: { onClose: () => void; chat: boolea
 const keys: { title: string; rows: [string, string][] }[] = [
   {
     title: 'Playback',
-    rows: [['Space', 'Play or pause'], [', .', 'One tick back or forward'], ['← →', '5 seconds back or forward'], ['↑ ↓', 'Faster or slower'], ['0', 'Normal speed'], ['[ ]', 'Previous or next round'], ['P N', 'Previous or next kill'], ['R', 'Replay the last kill, slowly'], ['L', 'Set A, then B, then clear the loop'], ['Wheel', 'Zoom the timeline, double-click for all of it']],
+    rows: [['Space', 'Play or pause'], [', .', 'One tick back or forward'], ['← →', '5 seconds back or forward'], ['↑ ↓', 'Faster or slower'], ['End', 'To the live point, while the match runs'], ['0', 'Normal speed'], ['[ ]', 'Previous or next round'], ['P N', 'Previous or next kill'], ['R', 'Replay the last kill, slowly'], ['L', 'Set A, then B, then clear the loop'], ['Wheel', 'Zoom the timeline, double-click for all of it']],
   },
   { title: 'Cameras', rows: [['1 – 4', 'Pick a player'], ...cameras.map((c): [string, string] => [c.key, c.label]), ['Drag, wheel', 'Turn and zoom around the subject']] },
   {

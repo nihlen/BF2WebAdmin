@@ -124,6 +124,23 @@ export function planShots(match: Match, start: number, end: number, { pilotOf = 
   return out.filter((x) => x.to > x.from)
 }
 
+/**
+ * The shots of a recording that has grown: those planned before stay, up to a while before its old end `end` and at least
+ * the one shown at tick, so that nothing cuts because of what came
+ */
+export function continueShots(before: Shot[], after: Shot[], tick: number, end: number): Shot[] {
+  const kept = before.filter((x) => x.from <= Math.max(tick, end - s(12)))
+  const last = kept.at(-1)
+  if (!last) return after
+  const rest = after.filter((x) => x.to > last.to).map((x) => ({ ...x, from: Math.max(x.from, last.to) }))
+  // What is left of the first is too short for a shot of its own
+  if (rest.length > 1 && rest[0].to - rest[0].from < MIN_SHOT) {
+    rest[1] = { ...rest[1], from: rest[0].from }
+    rest.shift()
+  }
+  return [...kept, ...rest]
+}
+
 /** The shot at tick */
 export function shotAt(shots: Shot[], tick: number): Shot | null {
   let low = 0

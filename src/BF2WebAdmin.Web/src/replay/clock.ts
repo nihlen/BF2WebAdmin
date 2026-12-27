@@ -5,9 +5,12 @@ import { TICK_RATE } from './types.ts'
 
 export const SPEEDS = [0.1, 0.25, 0.5, 1, 2, 4, 8]
 
+/** This close to the live point is on it, in ticks: a drag to the timeline's end, or five seconds forward */
+const AT_LIVE = 2 * TICK_RATE
+
 export type Interval = { from: number; to: number }
 
-export type ClockEvent = 'seek' | 'play' | 'pause' | 'speed' | 'end' | 'skip' | 'loop' | 'replayEnd'
+export type ClockEvent = 'seek' | 'play' | 'pause' | 'speed' | 'end' | 'skip' | 'loop' | 'replayEnd' | 'live'
 
 export class PlaybackClock {
   tick: number
@@ -23,8 +26,12 @@ export class PlaybackClock {
   slow: Interval[] = []
   slowSpeed = 0.3
   loop: Interval | null = null
+  /** The recording still runs: `end` is the live point, which moves on (live.ts) */
+  live = false
+  /** It plays at the live point, and with it */
+  following = false
   /** Set by instantReplay: at `to` the tick and speed go back to what they were */
-  private replay: { to: number; back: number; speed: number } | null = null
+  private replay: { to: number; back: number; speed: number; following: boolean } | null = null
   /** A pause already planned at a tick (a selected missile's impact), taken once */
   stopAt: number | null = null
 
@@ -47,19 +54,44 @@ export class PlaybackClock {
 
   /** The speed in effect: slower around a kill with autoSlow */
   get effectiveSpeed() {
+    if (this.following) return 1
     if (this.autoSlow && !this.replay && this.speed <= 1 && this.slow.some((s) => this.tick >= s.from && this.tick < s.to)) return Math.min(this.speed, this.slowSpeed)
     return this.speed
   }
 
   play() {
-    if (this.tick >= this.end) this.tick = this.loop?.from ?? this.start
+    if (this.live && !this.loop && this.tick >= this.end - AT_LIVE) this.join()
+    else if (this.tick >= this.end) this.tick = this.loop?.from ?? this.start
     this.playing = true
     this.onEvent('play')
   }
 
   pause() {
-    this.playing = false
+    this.playing = this.following = false
     this.onEvent('pause')
+  }
+
+  private join() {
+    this.following = true
+    this.speed = 1
+    this.tick = this.end
+  }
+
+  /** To the live point, and on with it */
+  goLive() {
+    if (!this.live) return
+    this.loop = this.replay = this.stopAt = null
+    this.join()
+    this.playing = true
+    this.onEvent('live')
+  }
+
+  /** The live point has moved, or the recording is over (live: false) and this is its end */
+  setEnd(end: number, live: boolean) {
+    this.end = Math.max(end, this.start + 1)
+    this.live = live
+    if (this.following) this.tick = this.end
+    if (!live) this.following = false
   }
 
   toggle() {
@@ -68,7 +100,9 @@ export class PlaybackClock {
   }
 
   setSpeed(speed: number) {
-    this.speed = speed
+    // Nothing is faster than live, and slower falls behind it
+    if (this.following && speed < 1) this.following = false
+    this.speed = this.following ? 1 : speed
     if (this.replay) this.replay = null
     this.onEvent('speed')
   }
@@ -81,11 +115,14 @@ export class PlaybackClock {
   }
 
   seek(tick: number) {
+    const forward = tick > this.tick
     this.tick = Math.min(Math.max(tick, this.start), this.end)
     this.replay = null
     if (this.stopAt !== null && this.tick >= this.stopAt) this.stopAt = null
     // A seek out of the loop leaves it
     if (this.loop && (this.tick < this.loop.from || this.tick > this.loop.to)) this.loop = null
+    this.following = false
+    if (this.live && this.playing && forward && !this.loop && this.tick >= this.end - AT_LIVE) this.join()
     this.onEvent('seek')
   }
 
@@ -101,7 +138,8 @@ export class PlaybackClock {
     const before = this.replay?.speed ?? this.speed
     this.tick = Math.max(from, this.start)
     this.loop = null
-    this.replay = { to: Math.min(to, this.end), back: Math.max(back, to), speed: before }
+    this.replay = { to: Math.min(to, this.end), back: Math.max(back, to), speed: before, following: this.following || (this.replay?.following ?? false) }
+    this.following = false
     this.speed = speed
     this.playing = true
     this.onEvent('seek')
@@ -109,6 +147,10 @@ export class PlaybackClock {
 
   advance(dtMs: number) {
     if (!this.playing) return
+    if (this.following) {
+      this.tick = this.end
+      return
+    }
     const before = this.tick
     this.tick += (dtMs / 1000) * TICK_RATE * this.effectiveSpeed
     if (this.stopAt !== null && before < this.stopAt && this.tick >= this.stopAt) {
@@ -119,10 +161,11 @@ export class PlaybackClock {
       return
     }
     if (this.replay && this.tick >= this.replay.to) {
-      const { back, speed } = this.replay
+      const { back, speed, following } = this.replay
       this.replay = null
       this.speed = speed
       this.tick = Math.min(back, this.end)
+      if (following && this.live) this.join()
       this.onEvent('replayEnd')
       return
     }
@@ -139,7 +182,10 @@ export class PlaybackClock {
         this.onEvent('skip')
       }
     }
-    if (this.tick >= this.end) {
+    if (this.live && this.tick >= this.end) {
+      this.join()
+      this.onEvent('live')
+    } else if (this.tick >= this.end) {
       this.tick = this.end
       this.playing = false
       this.onEvent('end')

@@ -29,11 +29,11 @@ public sealed class MatchReplayTests : IDisposable
             Directory.Delete(_directory, recursive: true);
     }
 
-    private ReplayStore Store(ReplaySettings? settings = null)
+    private ReplayStore Store(ReplaySettings? settings = null, TimeProvider? time = null)
     {
         settings ??= new ReplaySettings();
         settings.Directory = _directory;
-        return new ReplayStore(Options.Create(settings), NullLogger<ReplayStore>.Instance, TimeProvider.System);
+        return new ReplayStore(Options.Create(settings), NullLogger<ReplayStore>.Instance, time ?? TimeProvider.System);
     }
 
     private static GameServer Server(ReplayStore store) => new(new BF2WebAdmin.Server.ServerInfo { ServerId = "127.0.0.1:16569", IsTestServer = true },
@@ -570,6 +570,72 @@ public sealed class MatchReplayTests : IDisposable
         Assert.Single(Store().List());
         Assert.Equal(["newer.bf2r", "other.bf2r", Path.GetFileName(whole)],
             Directory.GetFiles(_directory, "*.bf2r", SearchOption.AllDirectories).Select(Path.GetFileName).OrderDescending().OrderBy(n => char.IsDigit(n![0])).ThenBy(n => n));
+    }
+
+    // ---------------------------------------------------------------- watching live
+
+    private sealed class Clock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public void ARunningReplayIsWatchedOnlyAsFarAsItWasThen()
+    {
+        var start = new DateTimeOffset(2026, 12, 27, 12, 0, 0, TimeSpan.Zero);
+        var time = new Clock(start);
+        var store = Store(time: time);
+        var head = new ReplayHead("live", "s", "2v2", "dalian_2_v_2", "gpm_cq", start, 900, "match", Guid.NewGuid(), "US", "CH", new ReplayScale(1, 1, 1, 1, 1));
+        store.Register(head);
+        ReplayFoot Foot(int minute) => new(900 + (uint)minute * 1800, [],
+            Enumerable.Range(1, minute).Select(n => new ReplayRound(Guid.NewGuid(), n, 1000, null, 0, [])).ToArray());
+        void At(double seconds) => time.Now = start.AddSeconds(seconds);
+        ReplayLive Live(int delay) => store.Live("live", TimeSpan.FromSeconds(delay))!;
+
+        store.Update(head, new ReplayFoot(900, [], []), 100, ended: false);
+        Assert.Equal((0, false), (Live(0).SizeBytes, Live(0).Ended));
+        At(60);
+        store.Update(head, Foot(1), 1000, ended: false);
+        At(120);
+        store.Update(head, Foot(2), 2000, ended: false);
+
+        // Two minutes behind: nothing until the first minute is two minutes old
+        At(179);
+        Assert.Equal((0, 1), (Live(120).SizeBytes, Live(120).NextSeconds));
+        At(185);
+        var live = Live(120);
+        Assert.Equal((1000, 2700u, 125, 55, 190, 60), (live.SizeBytes, live.EndTick, live.AgeSeconds, live.NextSeconds, live.BehindSeconds, live.DurationSeconds));
+        Assert.Equal([1], live.Rounds);
+        // Without a delay everything written, and the next minute is late
+        Assert.Equal((2000, 1), (Live(0).SizeBytes, Live(0).NextSeconds));
+
+        // The end is held back too
+        store.Update(head, Foot(3), 3000, ended: true);
+        Assert.True(Live(0).Ended);
+        At(300);
+        Assert.Equal((2000, false, 5), (Live(120).SizeBytes, Live(120).Ended, Live(120).NextSeconds));
+        At(305);
+        Assert.Equal((3000, true, 0), (Live(120).SizeBytes, Live(120).Ended, Live(120).NextSeconds));
+        Assert.Null(store.Live("other", default));
+    }
+
+    [Fact]
+    public void AFileFinishedByARestartIsHeldBackToo()
+    {
+        Directory.CreateDirectory(_directory);
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "replay-v1.bf2r"), Path.Combine(_directory, "a.bf2r"));
+        var time = new Clock(DateTimeOffset.UnixEpoch);
+        var store = Store(time: time);
+        var summary = Assert.Single(store.List());
+
+        time.Now = summary.EndedAt!.Value.AddSeconds(30);
+        var live = store.Live(summary.Id, TimeSpan.FromMinutes(2))!;
+        Assert.Equal((0, false), (live.SizeBytes, live.Ended));
+        Assert.Equal(90, live.NextSeconds, 1);
+        time.Now = summary.EndedAt.Value.AddMinutes(2);
+        live = store.Live(summary.Id, TimeSpan.FromMinutes(2))!;
+        Assert.Equal((summary.SizeBytes, true, summary.DurationSeconds), (live.SizeBytes, live.Ended, live.DurationSeconds));
     }
 
     [Fact]

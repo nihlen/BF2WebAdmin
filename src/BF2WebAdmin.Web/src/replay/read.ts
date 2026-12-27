@@ -1,4 +1,6 @@
-import type { Replay } from './types'
+import { LiveFeed, type LiveSource } from './live'
+import type { Opened } from './player'
+import { type Prepared, prepare } from './prepare'
 
 async function download(response: Response, onProgress: (share: number) => void) {
   const total = Number(response.headers.get('content-length')) || 0
@@ -24,12 +26,20 @@ async function download(response: Response, onProgress: (share: number) => void)
 }
 
 /** Reads and decodes a replay's file. The first part of the progress is the download, the second the decoding */
-export async function readReplay(response: Response, signal: AbortSignal, onProgress: (share: number) => void): Promise<Replay> {
+export async function readReplay(response: Response, signal: AbortSignal, onProgress: (share: number) => void): Promise<Prepared> {
   const bytes = await download(response, (share) => onProgress(share * 0.6))
   signal.throwIfAborted()
   const { decodeReplay } = await import('./format')
   const replay = await decodeReplay(bytes, (share) => onProgress(0.6 + share * 0.4))
   signal.throwIfAborted()
   onProgress(1)
-  return replay
+  return prepare(replay)
+}
+
+/** Opens a recording that still runs, and goes on with it while it is watched */
+export async function readLive(source: LiveSource, signal: AbortSignal, onProgress: (share: number) => void): Promise<Opened> {
+  const live = new LiveFeed(source)
+  const prepared = await live.open(signal, onProgress)
+  onProgress(1)
+  return { ...prepared, live }
 }

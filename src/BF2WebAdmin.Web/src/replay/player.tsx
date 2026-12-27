@@ -233,6 +233,22 @@ function Hud({ back, chat = true, linked = true, corner }: PlayerProps) {
     document.addEventListener('fullscreenchange', change)
     return () => document.removeEventListener('fullscreenchange', change)
   }, [])
+  // A double click on the picture too. A drag that starts with a quick second press is one for the browser as well: not here
+  useEffect(() => {
+    const { canvas } = scene
+    let moved = 0
+    const down = () => void (moved = 0)
+    const move = (e: PointerEvent) => void (moved += Math.abs(e.movementX) + Math.abs(e.movementY))
+    const double = () => moved < 10 && toggleFullscreen()
+    canvas.addEventListener('pointerdown', down)
+    canvas.addEventListener('pointermove', move)
+    canvas.addEventListener('dblclick', double)
+    return () => {
+      canvas.removeEventListener('pointerdown', down)
+      canvas.removeEventListener('pointermove', move)
+      canvas.removeEventListener('dblclick', double)
+    }
+  }, [scene, toggleFullscreen])
 
   // The controls leave the picture when the mouse rests while it plays
   useEffect(() => {

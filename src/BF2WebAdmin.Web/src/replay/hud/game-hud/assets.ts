@@ -29,6 +29,9 @@ export type HudNode = Common &
     | { k: 'seat'; seat: number; at: Box }
   )
 
+/** A message of the radio menu: its bar slides in from `side` (radians, null: it stays), and is another picture while the pointer is on it */
+export type RosePart = { say: string; img: string; at: [number, number]; side: number | null; label: Box; text: string }
+
 /** magazines 0: never runs out */
 export type Weapon = { rounds: number; magazines: number; reload: number }
 export type HeliHud = {
@@ -54,6 +57,7 @@ type Layout = {
   right: [number, number]
   helis: Record<string, HeliHud>
   right_nodes: HudNode[]
+  rose: RosePart[]
 }
 
 export class GameHudAssets {

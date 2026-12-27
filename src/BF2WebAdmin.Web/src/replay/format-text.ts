@@ -37,6 +37,41 @@ export const mapTitle = (map: string) =>
 /** A distance: to the centimetre under a metre, where that decides about a hit */
 export const metres = (x: number) => (x === 0 ? '0 m' : `${x.toFixed(x < 1 ? 2 : 1)} m`)
 
+const parts: [RegExp, string][] = [
+  [/main_?rotor/i, 'Main rotor'], [/tail_?rotor/i, 'Tail rotor'], [/damper/i, 'Rotor damper'], [/hellfire|hj8|missile/i, 'Wing missile'], [/gun|barrel/i, 'Gun'], [/sensor/i, 'Sensors'], [/wheel/i, 'Wheel'],
+]
+
+/** What of a helicopter a missile hit, and how the server tested it there */
+export type HitOn = {
+  part: string
+  /** Where the shooter saw it, by their lag. The server does that with the hull and the crew only, not with rotors and other parts */
+  rewound: boolean
+  /** Not the rewound hull, which nearly every hit is on */
+  rare: boolean
+}
+
+export function hitOn({ trace, outcome, lagMs }: Pick<Launch, 'trace' | 'outcome' | 'lagMs'>): HitOn | null {
+  const hit = trace?.collisions[0]
+  if (!hit || hit.kind !== 'object' || (outcome !== 'hit' && outcome !== 'kill')) return null
+  const { part, rootTemplate, player, rewound } = hit
+  const hull = player < 0 && part.toLowerCase() === rootTemplate.toLowerCase()
+  const own = part.toLowerCase().startsWith(`${rootTemplate.toLowerCase()}_`) ? part.slice(rootTemplate.length + 1) : part
+  const name = hull ? 'Hull' : player >= 0 ? 'Crew' : (parts.find(([pattern]) => pattern.test(part))?.[1] ?? own.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase()))
+  // Without lag there is nothing to rewind, as with bots
+  return { part: name, rewound, rare: !hull || (!rewound && lagMs > 0) }
+}
+
+export const hitText = ({ part, rewound }: HitOn) => `${part}, ${rewound ? 'rewound' : 'direct'}`
+
+const objects: [RegExp, string][] = [
+  [/birch|pine|bamboo|palm|tree|spruce|willow/i, 'a tree'], [/fern|bush|grass/i, 'a bush'], [/cistern/i, 'an oil tank'], [/coolingtower/i, 'a cooling tower'], [/constructhouse|building_material/i, 'the building site'],
+  [/crane/i, 'a crane'], [/silo/i, 'a silo'], [/chimney/i, 'a chimney'], [/fence/i, 'a fence'], [/powerline/i, 'a power line'], [/antenna/i, 'an antenna'], [/pillar/i, 'a pillar'], [/pipeline/i, 'a pipeline'],
+  [/helipad/i, 'the helipad'], [/container/i, 'a container'], [/crate/i, 'a crate'], [/^dock/i, 'the dock'], [/powerbase|power_station|building|strg|barracks|shed|factory|house|hangar|warehouse/i, 'a building'],
+]
+
+/** A map object in words: lrgstrgbuilding_03 is a building. One without a word keeps its name, without the counting at its end */
+export const objectName = (template: string) => objects.find(([pattern]) => pattern.test(template))?.[1] ?? (template.replace(/^nc_/i, '').replace(/_?\d+$/, '').replaceAll('_', ' ') || 'an object')
+
 /** What a missile did, in a few words */
 export function launchText(launch: Launch, match: Match, replay: Replay): string {
   const collision = launch.trace?.collisions[0]
@@ -50,10 +85,10 @@ export function launchText(launch: Launch, match: Match, replay: Replay): string
       return `Killed ${kill ? kill.victims.map((v) => shortName(playerName(replay, v, kill.t))).join(' and ') : 'the target'}`
     }
     case 'hit':
-      return collision && collision.part.toLowerCase() !== collision.rootTemplate.toLowerCase() ? `Hit ${collision.part.replaceAll('_', ' ')}` : 'Hit'
+      return 'Hit'
     case 'object':
       if (!collision) return 'Hit an object'
-      return isHeli(collision.rootTemplate) ? 'Hit a helicopter without an enemy in it' : `Hit ${collision.rootTemplate.replaceAll('_', ' ')}`
+      return isHeli(collision.rootTemplate) ? 'Hit a helicopter without an enemy in it' : `Hit ${objectName(collision.rootTemplate)}`
     case 'terrain':
       return 'Hit the ground or water'
     default:

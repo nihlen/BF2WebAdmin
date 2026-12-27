@@ -1,4 +1,5 @@
 import { TICK_RATE } from '../../types'
+import type { RoseState } from '../../radio'
 import { type Box, type Condition, css, type GameHudAssets, type HeliHud, type HudNode } from './assets'
 import type { GameHudValues } from './values'
 
@@ -9,6 +10,8 @@ import type { GameHudValues } from './values'
 
 const LOW = 0.3
 const FEED_TICKS = 0.7 * TICK_RATE
+/** How far the radio menu's bars slide */
+const ROSE_SLIDE = 30
 
 export class GameHudPainter {
   private readonly assets: GameHudAssets
@@ -82,6 +85,22 @@ export class GameHudPainter {
       place(this.plain, corner[0], corner[1] - lift)
       for (const node of nodes) this.node(this.plain, node, values, tick, null)
     }
+    if (values.rose) {
+      place(this.plain)
+      this.rose(this.plain, values.rose)
+    }
+  }
+
+  private rose(c: CanvasRenderingContext2D, { open, lit }: RoseState) {
+    const { layout } = this.assets
+    c.globalAlpha = open
+    for (const { say, img, at, side } of layout.rose) {
+      const away = side === null ? 0 : (1 - open) * ROSE_SLIDE
+      const picture = this.assets.picture(say === lit ? `${img}_lit` : img, null)
+      c.drawImage(picture, at[0] - Math.cos(side ?? 0) * away, at[1] + Math.sin(side ?? 0) * away)
+    }
+    // The texts do not slide
+    for (const { label, text } of layout.rose) this.write(c, 'rose', text, label, 'center', layout.tints.rose)
   }
 
   private colour(tint: HudNode['tint'], values: GameHudValues) {
@@ -178,14 +197,18 @@ export class GameHudPainter {
   }
 
   private text(c: CanvasRenderingContext2D, node: HudNode & { k: 'text' }, values: GameHudValues, colour: number[]) {
-    const font = this.assets.layout.fonts[node.font]
-    const picture = this.assets.picture(`font_${node.font}`, colour)
-    const glyphs = [...String(values[node.value])].map((char) => font[char]).filter((glyph) => glyph !== undefined)
+    this.write(c, node.font, String(values[node.value]), node.at, node.align, colour)
+  }
+
+  private write(c: CanvasRenderingContext2D, name: string, text: string, at: Box, align: 'left' | 'center' | 'right', colour: number[]) {
+    const font = this.assets.layout.fonts[name]
+    const picture = this.assets.picture(`font_${name}`, colour)
+    const glyphs = [...text].map((char) => font[char]).filter((glyph) => glyph !== undefined)
     const width = glyphs.reduce((sum, g) => sum + g[0] + g[1] + g[2], 0)
-    let pen = node.at[0] + (node.align === 'left' ? 0 : (node.at[2] - width) / (node.align === 'center' ? 2 : 1))
+    let pen = at[0] + (align === 'left' ? 0 : (at[2] - width) / (align === 'center' ? 2 : 1))
     for (const [left, w, right, drop, gx, gy, gw, gh] of glyphs) {
       pen += left
-      c.drawImage(picture, gx, gy, gw, gh, pen, node.at[1] + drop, w, gh)
+      if (gw && gh) c.drawImage(picture, gx, gy, gw, gh, pen, at[1] + drop, w, gh)
       pen += w + right
     }
   }

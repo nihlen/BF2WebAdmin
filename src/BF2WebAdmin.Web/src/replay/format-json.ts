@@ -75,6 +75,10 @@ function readEvent(o: Fields): ReplayEvent | TraceEvent | null {
       return { t, k: o.k, player: number(o.player), p: point(o.p) }
     case 'chat':
       return { t, k: 'chat', player: number(o.player), name: text(o.name), channel: text(o.channel), text: text(o.text) }
+    case 'spot':
+      return { t, k: 'spot', player: number(o.player), root: number(o.root), x: number(o.x), z: number(o.z) }
+    case 'radio':
+      return { t, k: 'radio', player: number(o.player), say: text(o.say) }
     case 'damage':
       return {
         t, k: 'damage', victim: number(o.victim), root: number(o.root), attacker: number(o.attacker), weapon: text(o.weapon), projectile: text(o.projectile), amount: number(o.amount),

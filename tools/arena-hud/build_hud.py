@@ -92,7 +92,15 @@ COLOURS = {
     "seat_mate": "Vehicles/Icons/Hud/Positions/vehiclePositionTeamBlue.tga",
     "seat_empty": "Vehicles/Icons/Hud/Positions/vehiclePositionEmpty.tga",
 }
-FONTS = {"vehicle": "vehicleHudFont_6", "digits": "digitalNumbers", "small": "digitalSmallNumbers"}
+ROSE_PARTS = ("circle", "top", "bottom", *(f"{side}0{n}" for side in "LR" for n in range(1, 5)))
+for part in ROSE_PARTS:
+    COLOURS[f"rose_{part}"] = f"Communication/Rose/unSelected_{part}.tga"
+    COLOURS[f"rose_{part}_lit"] = f"Communication/Rose/Selected_{part}.tga"
+# The file, and the characters used of it
+FONTS = {
+    "vehicle": ("vehicleHudFont_6", "0123456789-"), "digits": ("digitalNumbers", "0123456789-"), "small": ("digitalSmallNumbers", "0123456789-"),
+    "rose": ("English/commRoseFontLocalBold_9", "ABCDEFGHIJKLMNOPQRSTUVWXYZ, "),
+}
 
 # ----------------------------------------------------------------------------------------------------------------------
 # What is shown where, in the game's 800x600, from Menu/HUD/HudSetup (Vehicles/Air/*, HudSetupMain, the vehicle and
@@ -241,6 +249,28 @@ BOTTOM_RIGHT = [
     pic("icon_eternal", 412, 88, 32, 12, "cream", when="eternal"),
 ]
 
+# The radio menu of a vehicle (Communication/RadioVehicle.con and HudElementsRadioVehicleComm.con): what a player says, its
+# bar and where, the side it slides in from (radians), and its text's place. The one in the middle stays where it is
+
+
+def said(say, img, x, y, side, label_x, label_y, label_width, label):
+    return {"say": say, "img": f"rose_{img}", "at": [x, y], "side": side, "label": [label_x, label_y, label_width, 10], "text": label}
+
+
+ROSE = [
+    said("spotted", "circle", 345, 245, None, 376, 293, 47, "SPOTTED"),
+    said("go", "top", 285, 222, -1.57, 353, 229, 85, "GO, GO, GO"),
+    said("getIn", "R01", 426, 248, -2.44, 481, 254, 85, "GET IN"),
+    said("negative", "R02", 449, 273, 3.14, 503, 279, 85, "NEGATIVE"),
+    said("sorry", "R03", 449, 298, 3.14, 503, 304, 85, "SORRY"),
+    said("ammo", "R04", 426, 324, 2.44, 481, 330, 85, "NEED AMMO"),
+    said("bailOut", "bottom", 285, 350, 1.57, 353, 356, 85, "BAIL OUT"),
+    said("repair", "L04", 181, 324, 0.7, 235, 330, 85, "NEED REPAIRS"),
+    said("thanks", "L03", 150, 298, 0, 208, 304, 85, "THANK YOU"),
+    said("roger", "L02", 150, 273, 0, 208, 279, 85, "ROGER THAT"),
+    said("backup", "L01", 182, 248, -0.7, 235, 254, 85, "NEED BACKUP"),
+]
+
 # Rounds in a magazine, magazines (0: never runs out) and seconds to load one, from the weapons' .tweak files
 ROCKETS = {"rounds": 8, "magazines": 5, "reload": 8}
 MISSILES = {"rounds": 1, "magazines": 8, "reload": 6.65}
@@ -253,6 +283,7 @@ LAYOUT = {
     "right": [337, 497],
     "tints": {
         "cream": [0.8275, 0.8235, 0.702], "faded": [0.384, 0.376, 0.321, PANEL], "black": [0, 0, 0], "low": [0.949, 0.184, 0.184],
+        "rose": [0.937, 0.929, 0.831],
     },
     "helis": {
         "ahe_ah1z": {
@@ -269,6 +300,7 @@ LAYOUT = {
         },
     },
     "right_nodes": BOTTOM_RIGHT,
+    "rose": ROSE,
 }
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -311,7 +343,7 @@ def read(folder, source):
     return image.crop(box) if box else image
 
 
-def read_font(archive, name):
+def read_font(archive, name, characters):
     """A .dif: per character its left bearing, width, right bearing and drop, and its box in the texture"""
     # The folders in the archive are for lower resolutions
     names = {n.lower(): n for n in archive.namelist()}
@@ -324,9 +356,9 @@ def read_font(archive, name):
             continue
         left, width, right = (round(float(p), 2) for p in parts[1:4])
         char, drop, x0, y0, x1, y1 = (int(parts[i]) for i in (0, 4, 5, 6, 7, 8))
-        if chr(char) in "0123456789-":
+        if chr(char) in characters:
             glyphs[chr(char)] = [left, width, right, drop, x0, y0, x1 - x0, y1 - y0]
-    # Only the rows the digits are in
+    # Only the rows they are in
     return image.crop((0, 0, image.width, max(g[5] + g[7] for g in glyphs.values()))), glyphs
 
 
@@ -341,8 +373,8 @@ def main():
     masks = {name: read(folder, source) for name, source in MASKS.items()}
     fonts = {}
     with zipfile.ZipFile(args.fonts) as archive:
-        for name, file in FONTS.items():
-            masks[f"font_{name}"], fonts[name] = read_font(archive, file)
+        for name, font in FONTS.items():
+            masks[f"font_{name}"], fonts[name] = read_font(archive, *font)
     # The colour is the player's: what is left is the shape
     for name, image in masks.items():
         white = Image.new("RGBA", image.size, (255, 255, 255, 0))

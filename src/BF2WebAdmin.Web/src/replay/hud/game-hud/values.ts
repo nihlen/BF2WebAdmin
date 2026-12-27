@@ -1,6 +1,7 @@
 import { Quaternion, Vector3 } from 'three'
 import { forwardOf, upOf } from '@/viewer/coords'
 import type { ReplayScene } from '../../scene'
+import type { RoseState } from '../../radio'
 import { type Replay, TICK_RATE, type VehicleTrack } from '../../types'
 import { makePose } from '../../world'
 import { AmmoCounter, type AmmoKind } from './ammo'
@@ -24,6 +25,8 @@ export type GameHudValues = Record<ValueName, number> & {
   /** The picture comes from a missile in the air */
   missile: boolean
   cursor: { x: number; y: number } | null
+  /** The radio menu while it is open */
+  rose: RoseState | null
 }
 
 const CLIMB_NEEDLE = 0.4 * Math.PI // a turn's share for each 10 m/s: 4π over the game's top climb of 10, times 0.1
@@ -118,6 +121,7 @@ export class GameHudReader {
       missile: riding !== null,
       missileLife: riding ? clamp(1 - (tick - riding.ticks[0]) / TV_FLIGHT_TICKS) : 0,
       cursor: this.scene.tvCursor(),
+      rose: this.scene.radio.rose(id, tick),
     }
   }
 

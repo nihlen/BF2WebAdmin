@@ -37,6 +37,7 @@ import { type HullMesh, hullMesh, measureHulls } from './hull'
 import { type HudCrew, type HudObserved, HudStore, initialHud } from './hud-store'
 import { crewIndexOf, damageTaken, hitTarget, isAttackHeli, type Launch, launchKeyTick, type Match, rideEnd, roundIndexAt, scoreAt, shortName, TV_RELOAD_TICKS } from './match'
 import type { LiveEdge } from './live'
+import { Radio } from './radio'
 import { Ribbon, setRibbonResolution } from './ribbon'
 import { type Settings, withoutOverlays } from './settings'
 import { TvCursors } from './tv-cursor'
@@ -81,7 +82,7 @@ type VehicleView = {
   health: number
 }
 
-type Plate = { root: HTMLDivElement; name: HTMLDivElement; bar: HTMLDivElement; text: string; width: number; shown: boolean }
+type Plate = { root: HTMLDivElement; say: HTMLDivElement; name: HTMLDivElement; bar: HTMLDivElement; said: string; text: string; width: number; shown: boolean }
 
 const _pose = makePose()
 const _pose2 = makePose()
@@ -96,6 +97,8 @@ export class ReplayScene {
   match: Match
   world: ReplayWorld
   private cursors: TvCursors
+  /** What the players say with the radio menu */
+  radio: Radio
   readonly clock: PlaybackClock
   readonly hud = new HudStore()
   shots: Shot[]
@@ -164,6 +167,7 @@ export class ReplayScene {
     this.match = match
     this.world = new ReplayWorld(replay, this.match)
     this.cursors = new TvCursors(replay.tvAims)
+    this.radio = new Radio(replay)
     this.shots = this.plan()
     this.player = this.firstPlayer()
     this.clock = new PlaybackClock(replay.startTick, replay.endTick)
@@ -236,6 +240,7 @@ export class ReplayScene {
     this.match = match
     this.world = new ReplayWorld(replay, match)
     this.cursors = new TvCursors(replay.tvAims)
+    this.radio = new Radio(replay)
     this.profile = null
     this.timeKills()
     this.shots = continueShots(this.shots, this.plan(), this.clock.tick, end)
@@ -1042,12 +1047,14 @@ export class ReplayScene {
     root.className = 'replay-plate'
     root.style.setProperty('--team', color)
     root.style.display = 'none'
+    const say = root.appendChild(document.createElement('div'))
+    say.className = 'replay-plate-say'
     const name = root.appendChild(document.createElement('div'))
     const track = root.appendChild(document.createElement('div'))
     track.className = 'replay-plate-bar'
     const bar = track.appendChild(document.createElement('div'))
     this.plates.appendChild(root)
-    return { root, name, bar, text: '', width: -1, shown: false }
+    return { root, say, name, bar, said: '', text: '', width: -1, shown: false }
   }
 
   private updatePlates(tick: number) {
@@ -1066,6 +1073,12 @@ export class ReplayScene {
           const crew = this.world.crewOf(track.id, tick)
           const text = crew.map((p) => shortName(this.world.nameOf(p.id, tick))).join(' · ')
           if (text !== plate.text) plate.name.textContent = plate.text = text
+          let said = ''
+          for (const p of crew) {
+            const say = this.radio.text(p.id, tick)
+            if (say) said = crew.length > 1 ? `${shortName(this.world.nameOf(p.id, tick))}: ${say}` : say
+          }
+          if (said !== plate.said) plate.say.textContent = plate.said = said
           const i = Math.max(Math.min(Math.floor(tick - track.ticks[0]), track.ticks.length - 1), 0)
           const health = this.world.vehicleAt(track.id, tick)?.i ?? i
           const percent = Math.round(track.health[health] * 100)

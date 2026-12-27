@@ -14,7 +14,7 @@ import { GameHud } from '@/replay/hud/game-hud'
 import { gameHudBars, gameHudGap } from '@/replay/hud/game-hud/assets'
 import { type HudMode, HudModeNote, hudModes } from '@/replay/hud/hud-mode'
 import { Minimap } from '@/replay/hud/minimap'
-import { HelpPanel, MissilePanel, StatsPanel, ViewPanel } from '@/replay/hud/panels'
+import { HelpPanel, MissilePanel, RoundsPanel, StatsPanel, ViewPanel } from '@/replay/hud/panels'
 import { RoundBanner, Scoreboard } from '@/replay/hud/scoreboard'
 import type { LiveFeed } from '@/replay/live'
 import { crewTitles, roundByNumber } from '@/replay/match'
@@ -456,7 +456,7 @@ function Hud({ back, chat = true, linked = true }: PlayerProps) {
         <>
           <div className="absolute inset-x-0 top-0 flex justify-center">
             <div className="flex flex-col items-center">
-              <Scoreboard />
+              <Scoreboard listed={panel === 'rounds'} onRounds={() => toggle('rounds')} />
               <RoundBanner />
             </div>
           </div>
@@ -504,15 +504,18 @@ function Hud({ back, chat = true, linked = true }: PlayerProps) {
           </div>
 
           {(panel === 'missiles' || panel === 'view') && (
-            <div data-replay-panel className="absolute top-14 right-3 bottom-[270px] max-[1500px]:top-24 flex flex-col items-end max-sm:inset-x-2 max-sm:top-auto max-sm:bottom-[146px] max-sm:max-h-[52svh]">
+            <div data-replay-panel className="absolute top-14 right-3 bottom-[286px] max-[1500px]:top-24 flex flex-col items-end max-sm:inset-x-2 max-sm:top-auto max-sm:bottom-[162px] max-sm:max-h-[52svh]">
               {panel === 'missiles' ? <MissilePanel onClose={close} /> : <ViewPanel onClose={close} chat={chat} />}
             </div>
           )}
         </>
       )}
+      {panel === 'rounds' && hud === 'full' && (
+        <div data-replay-panel className="pointer-events-none absolute inset-x-3 top-[72px] bottom-[150px] flex items-start justify-center"><RoundsPanel onClose={close} /></div>
+      )}
       {/* Without the HUD too */}
       {(panel === 'stats' || (panel === 'help' && hud === 'full')) && (
-        <div data-replay-panel className="absolute inset-x-3 top-[88px] bottom-[130px] flex items-center justify-center">{panel === 'stats' ? <StatsPanel onClose={close} /> : <HelpPanel onClose={close} />}</div>
+        <div data-replay-panel className="absolute inset-x-3 top-[88px] bottom-[146px] flex items-center justify-center">{panel === 'stats' ? <StatsPanel onClose={close} /> : <HelpPanel onClose={close} />}</div>
       )}
     </div>
   )

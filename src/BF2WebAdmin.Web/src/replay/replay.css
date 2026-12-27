@@ -63,6 +63,17 @@
   text-align: center;
   border-bottom: 0;
 }
+.replay-plate-say {
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--gold);
+  color: #14100a;
+}
+.replay-plate-say:empty { display: none; }
 .replay-plate-bar { height: 3px; margin-top: 1px; background: rgb(255 255 255 / 0.18); overflow: hidden; border-radius: 1px; }
 .replay-plate-bar > div { height: 100%; background: var(--team); }
 

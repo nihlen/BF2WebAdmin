@@ -1,8 +1,9 @@
 # Match replays (`.bf2r`)
 
 WebAdmin records matches at the game's 30 ticks a second into small files and plays them back in the browser
-(`/replays`). It is made of the admin channel's streams. Everything but the TV missiles' crosshairs works with any
-module; those need one with stream 23 on an engine with its hook ([The TV crosshair](#the-tv-crosshair)). This is not
+(`/replays`). It is made of the admin channel's streams. Everything but the TV missiles' crosshairs and the radio
+messages works with any module; those need one with stream 23 on an engine with its hook
+([The TV crosshair](#the-tv-crosshair)) and one with stream 24 ([Spotting and the radio](#spotting-and-the-radio)). This is not
 `.replay` (the kill replay inside the game, [replay.md](replay.md)) and not the round paths in the database (4 Hz, which
 are still written: BF2v2's simple player reads them).
 
@@ -62,7 +63,8 @@ change of `ReplayFile.Version` and of `format.ts`.** The units are in the head (
 - **Stopped by hand** holds for the rest of that match: its next rounds do not start a recording again. The next match
   records on its own.
 
-While it records, the module also sends `Damage`, `ProjectileFired`/`ProjectileHit`, `WeaponFire` and `TvAim` events. The modules
+While it records, the module also sends `Damage`, `ProjectileFired`/`ProjectileHit`, `WeaponFire`, `TvAim`, `Spotted` and
+`Radio` events. The modules
 and the live viewer see none of the difference: they get the same rates and projectiles as before.
 
 A minute is written when it is over. When WebAdmin stops it finishes the files; after a crash the store finishes a
@@ -208,6 +210,33 @@ A flight without any message (an older module or engine, or a gunner who never h
 fast the missile turns: it turns in proportion to how far the crosshair is from the middle, up to its limit. A crosshair
 further out than that looks the same as one at the limit. The server applies a player's steering in bursts, a turn in one
 tick and none in the next, so the estimate is an average over about a tenth of a second to each side.
+
+### Spotting and the radio
+
+A click in the game's radio menu (Q) reaches the server as a radio message, and one on an enemy also as a spot. The module
+sends both (stream 24) and a recording has them as events, for players of any team:
+
+| Event | Fields |
+|---|---|
+| `spot` | `player`, `root` (the net id of the vehicle or soldier that was spotted), `x` and `z` (where the click was, on the map) |
+| `radio` | `player`, `say`: `spotted`, `roger`, `negative`, `thanks`, `sorry`, `backup`, `getIn`, `ammo`, `repair`, `bailOut`, `go`, `pickup`, `medic`, `follow`; other messages (the commander's, the game's own) are not recorded |
+
+A spot comes with its `radio` event a tick or two before or after it; a click at nothing has only that one. In the player's
+own picture the menu opens as in the game, with what they clicked lit (`src/replay/radio.ts`); in every other view the
+message is at their helicopter's name for 2.5 s. When Q was pressed is not known: the menu is drawn open for a tenth of a
+second before a click on "Spotted", which is where the pointer starts, and for a quarter before another line. Page Up and
+Page Down send "Roger that" and "Negative" without the menu; the server cannot tell, so the menu is drawn for them too.
+
+### Many rounds, and which missiles were special
+
+With more than 30 rounds in view the timeline draws who is ahead and by how much instead of a block per round, and with
+more than ten minutes in view it leaves out the kills and missiles: the wheel zooms in on them. A crew has one colour in all of
+it, that of the team it is on at that moment, also for rounds it played on the other one. The clock at the top opens the
+list of rounds. "Results ahead on the timeline" in the View panel, switched off, leaves out what was not played yet.
+
+The Missiles panel says for each hit which part it was on and how the server tested it: "rewound" is where the shooter saw
+it, "direct" where it was. The server rewinds only the hull and the crew. Nearly every hit is on the rewound hull; "Rare hits"
+lists the others (`hitOn` in `src/replay/format-text.ts`).
 
 ### Its controls and the game's HUD
 

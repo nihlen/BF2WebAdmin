@@ -1,16 +1,17 @@
 import { X } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
 import type { CameraMode } from '../cameras'
 import { CURRENT_COLOR, HIT_COLOR, PARTS_COLOR, SWEEP_COLOR, TESTED_COLOR } from '../colors'
-import { formatTicks, launchText, mapTitle, metres, teamVar, weaponName } from '../format-text'
-import { hasPlayers, type Launch, launchKeyTick, playerName, shortName } from '../match'
+import { formatTicks, hitOn, hitText, launchText, mapTitle, metres, teamVar, weaponName } from '../format-text'
+import { hasPlayers, hitTarget, type Launch, launchKeyTick, playerName, shortName } from '../match'
 import type { ReplayScene } from '../scene'
 import { type Settings, updateSettings, useSettings } from '../settings'
 import { computeStats } from '../stats'
 import { TICK_RATE } from '../types'
 import { cameras } from './controls'
 import { useHudState, useScene } from './context'
+import { resultText, useCrewColors, useRoundsOver, wonBy } from './rounds'
 
 export function PanelFrame({ title, onClose, className, children }: { title: string; onClose: () => void; className?: string; children: React.ReactNode }) {
   return (
@@ -28,6 +29,13 @@ export function PanelFrame({ title, onClose, className, children }: { title: str
 
 const crewColor = (launch: Launch, scene: ReplayScene) => teamVar(launch.crew === null ? 0 : (scene.match.rounds[launch.round]?.teams ?? [2, 1])[launch.crew])
 
+type MissileFilter = 'all' | 'hits' | 'rare'
+const missileFilters: { name: MissileFilter; label: string; title: string; has: (l: Launch) => boolean }[] = [
+  { name: 'all', label: 'All', title: 'Every TV missile', has: () => true },
+  { name: 'hits', label: 'Hits', title: 'Those that hit an enemy helicopter', has: hitTarget },
+  { name: 'rare', label: 'Rare hits', title: 'On a rotor, a missile under the wing, the crew, or a hull that was not rewound', has: (l) => hitOn(l)?.rare ?? false },
+]
+
 /** Every TV missile with what became of it; a click opens its analysis */
 export function MissilePanel({ onClose }: { onClose: () => void }) {
   const scene = useScene()
@@ -37,28 +45,45 @@ export function MissilePanel({ onClose }: { onClose: () => void }) {
   // Of a recording that still runs, those up to the live point
   const until = useHudState((s) => (s.stream ? s.end : Infinity))
   const tv = useMemo(() => match.launches.filter((l) => l.kind === 'tv' && l.end <= until), [match, until])
+  // Kept while the player is open: a picked missile and other panels close this one
+  const [filter, setFilter] = useState<MissileFilter>(lastFilter)
+  const counts = useMemo(() => missileFilters.map((f) => tv.filter(f.has).length), [tv])
   const groups = useMemo(() => {
-    const map = new Map<number, Launch[]>()
-    for (const l of tv) map.set(l.round, [...(map.get(l.round) ?? []), l])
-    return [...map.entries()].sort((a, b) => a[0] - b[0])
-  }, [tv])
-  const hits = tv.filter((l) => l.outcome === 'hit' || l.outcome === 'kill').length
+    const { has } = missileFilters.find((f) => f.name === filter)!
+    // In the order they were fired: what was fired between two rounds is listed between them
+    const list: [number, Launch[]][] = []
+    for (const l of tv.filter(has)) {
+      const last = list.at(-1)
+      if (last?.[0] === l.round) last[1].push(l)
+      else list.push([l.round, [l]])
+    }
+    return list
+  }, [tv, filter])
 
   return (
     <PanelFrame title="TV missiles" onClose={() => (selected !== null && window.innerWidth < 640 ? scene.selectLaunch(null) : onClose())} className="w-[300px] max-sm:w-full">
       {selected === null && (
         <p className="px-3 pb-2 text-[12.5px] text-[var(--dim)]">
-          {tv.length === 0 ? 'No TV missile was fired in this recording.' : `${hits} of ${tv.length} hit. Pick one to see where the server tested it.`}
+          {tv.length === 0 ? 'No TV missile was fired in this recording.' : 'Pick one to see where the server tested it.'}
         </p>
+      )}
+      {tv.length > 0 && (
+        <div className={cn('mx-2 mb-2 flex gap-1', selected !== null && 'max-sm:hidden')} role="radiogroup" aria-label="Which missiles">
+          {missileFilters.map(({ name, label, title }, i) => (
+            <button key={name} type="button" role="radio" aria-checked={filter === name} title={title} className="replay-btn !h-7 flex-1 bg-white/10 !text-[12px]" onClick={() => setFilter((lastFilter = name))}>
+              {label} <span className="opacity-60">{counts[i]}</span>
+            </button>
+          ))}
+        </div>
       )}
       {selected !== null && match.launches[selected] && <LaunchCard launch={match.launches[selected]} />}
       {/* On a phone the picked missile takes the list's place: closing it brings the list back */}
       <div className={cn('replay-scroll min-h-0 flex-1 overflow-y-auto pb-1.5', selected !== null && 'max-sm:hidden')}>
         {groups.map(([round, launches]) => (
-          <div key={round}>
+          <div key={launches[0].index}>
             <h3 className="sticky top-0 bg-[rgb(9_11_15/.96)] px-3 py-1 text-[12px] font-semibold text-white/60">{round < 0 ? 'Between rounds' : `Round ${match.rounds[round].number}`}</h3>
             {launches.map((l) => {
-              const hit = l.outcome === 'hit' || l.outcome === 'kill'
+              const on = hitOn(l)
               const now = second * 15 >= l.start && second * 15 <= l.end
               return (
                 <button
@@ -72,7 +97,8 @@ export function MissilePanel({ onClose }: { onClose: () => void }) {
                   <span className="min-w-0 flex-1">
                     <span className="font-medium" style={{ color: crewColor(l, scene) }}>{shortName(playerName(replay, l.owner, l.start))}</span>
                     {now && <span className="ml-1.5 inline-block size-1.5 rounded-full bg-[var(--gold)] align-middle" />}
-                    <span className={cn('block truncate text-[12px]', hit ? 'text-[#5ddb8b]' : 'text-white/60')}>{launchText(l, match, replay)}</span>
+                    <span className={cn('block truncate text-[12px]', hitTarget(l) ? 'text-[#5ddb8b]' : 'text-white/60')}>{launchText(l, match, replay)}</span>
+                    {on && <span className={cn('block truncate text-[12px]', on.rare ? 'font-medium text-[var(--gold)]' : 'text-white/60')} title={testedTitle(on.rewound, l.lagMs)}>{hitText(on)}</span>}
                   </span>
                   {l.lagMs > 0 && <span className="shrink-0 text-[12px] text-white/50">{l.lagMs} ms</span>}
                 </button>
@@ -85,12 +111,17 @@ export function MissilePanel({ onClose }: { onClose: () => void }) {
   )
 }
 
+let lastFilter: MissileFilter = 'all'
+
+const testedTitle = (rewound: boolean, lagMs: number) => (rewound ? `Rewound: tested where it was ${lagMs} ms before` : 'Direct: tested where it was at the hit')
+
 /** The selected missile: the numbers of its hit or miss, and the ways to look at it */
 function LaunchCard({ launch }: { launch: Launch }) {
   const scene = useScene()
   const { playing, tick, camera } = useHudState((s) => ({ playing: s.playing, tick: s.tick, camera: s.camera }))
   const key = launchKeyTick(launch)
   const collision = launch.trace?.collisions[0]
+  const on = hitOn(launch)
   const { closest } = launch
   const flight = (Math.max(launch.impact, launch.end) - launch.start) / TICK_RATE
   const button = 'replay-btn !h-7 flex-1 bg-white/10 !text-[12px]'
@@ -118,12 +149,12 @@ function LaunchCard({ launch }: { launch: Launch }) {
           <>
             <dt className="flex items-center gap-1.5"><Dot color={HIT_COLOR} />Hit</dt>
             <dd className="min-w-0 break-words" title={collision.part}>
-              {collision.kind === 'terrain' ? 'Ground or water' : collision.part.toLowerCase() === collision.rootTemplate.toLowerCase() ? 'Hull' : collision.part.replaceAll('_', ' ')}
-              </dd>
-            {collision.kind === 'object' && (
+              {collision.kind === 'terrain' ? 'Ground or water' : (on?.part ?? collision.part.replaceAll('_', ' '))}
+            </dd>
+            {on && (
               <>
-                <dt>Tested where</dt>
-                <dd>{collision.rewound ? 'Rewound' : 'It really was'}</dd>
+                <dt>Tested</dt>
+                <dd title={testedTitle(on.rewound, launch.lagMs)}>{on.rewound ? `Rewound ${launch.lagMs} ms` : 'Direct, where it was'}</dd>
               </>
             )}
           </>
@@ -143,7 +174,7 @@ function LaunchCard({ launch }: { launch: Launch }) {
           Play again
         </button>
         <button type="button" className={button} disabled={!playing && tick === key} title="Stand still where it hit or passed (Z)" onClick={() => scene.inspectLaunch()}>
-          {launch.outcome === 'hit' || launch.outcome === 'kill' ? 'Go to the hit' : 'Go to its closest'}
+          {hitTarget(launch) ? 'Go to the hit' : 'Go to its closest'}
         </button>
       </div>
       <details className="mt-2 text-[12px]">
@@ -174,6 +205,39 @@ function AnalysisLegend() {
         </li>
       ))}
     </ul>
+  )
+}
+
+/** Every round to click, in its winner's colour */
+export function RoundsPanel({ onClose }: { onClose: () => void }) {
+  const scene = useScene()
+  const { match, replay } = scene
+  const colors = useCrewColors()
+  const over = useRoundsOver()
+  const round = useHudState((s) => s.round)
+  const begun = useHudState((s) => match.rounds.filter((r) => r.start <= s.end).length)
+  return (
+    <PanelFrame title="Rounds" onClose={onClose} className="max-h-full max-w-full">
+      <ol className="replay-scroll grid min-h-0 grid-cols-10 gap-1 overflow-y-auto px-3 pb-3 max-sm:grid-cols-7" aria-label="Rounds">
+        {match.rounds.slice(0, begun).map((r) => {
+          const crew = r.index < over ? wonBy(r) : null
+          return (
+            <li key={r.index} className="flex">
+              <button
+                type="button"
+                aria-current={r.index === round}
+                title={`Round ${r.number}, ${formatTicks(r.start - replay.startTick)}${r.index < over ? `: ${resultText(r, match)}, ${r.after[0]}:${r.after[1]}` : ''}`}
+                onClick={() => scene.seekRoundIndex(r.index)}
+                className={cn('relative h-6 w-9 overflow-hidden rounded-[3px] bg-white/12 text-[12px] font-semibold hover:ring-2 hover:ring-white/70 focus-visible:outline-2 focus-visible:outline-[#9cc7ff]', r.index === round && 'bg-white text-[#0b0e13]')}
+              >
+                {crew !== null && r.index !== round && <span className="absolute inset-0 opacity-45" style={{ background: colors[crew] }} />}
+                <span className="relative">{r.number}</span>
+              </button>
+            </li>
+          )
+        })}
+      </ol>
+    </PanelFrame>
   )
 }
 
@@ -278,7 +342,7 @@ type BooleanSetting = { [K in keyof Settings]: Settings[K] extends boolean ? K :
 const toggles: { title: string; items: [BooleanSetting, string][] }[] = [
   { title: 'On the helicopters', items: [['plates', 'Names and health'], ['xray', 'Silhouettes through terrain (X)'], ['trails', 'Flight trails'], ['missileTrails', 'TV missile paths'], ['aimLines', 'Aim lines'], ['hitboxes', 'Hitboxes'], ['effects', 'Tracers, smoke and explosions']] },
   { title: 'On the screen', items: [['crewPanels', 'Crew panels'], ['minimap', 'Minimap'], ['killFeed', 'Kill feed'], ['chat', 'Chat'], ['range', 'Distance and TV flight time'], ['gameHud', 'Battlefield 2 HUD in first person'], ['tvFilter', 'Black and white TV picture'], ['autoHide', 'Hide the controls while it plays']] },
-  { title: 'Playback', items: [['skipDead', 'Skip the time between rounds'], ['autoSlow', 'Slow motion on kills']] },
+  { title: 'Playback', items: [['skipDead', 'Skip the time between rounds'], ['spoilers', 'Results ahead on the timeline'], ['autoSlow', 'Slow motion on kills']] },
 ]
 
 export function ViewPanel({ onClose, chat }: { onClose: () => void; chat: boolean }) {

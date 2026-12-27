@@ -73,6 +73,11 @@ export type ReplayEvent =
   | { t: number; k: 'death'; player: number; p: number[] }
   | { t: number; k: 'spawn'; player: number; p: number[] }
   | { t: number; k: 'chat'; player: number; name: string; channel: string; text: string }
+  /** The click on "Spotted" with a target or a place on the ground under the crosshair (game coordinates); root: what it was, 0 the
+   *  ground. A radio event of the same player comes with it */
+  | { t: number; k: 'spot'; player: number; root: number; x: number; z: number }
+  /** What a player said with the radio menu: radio.ts has the messages */
+  | { t: number; k: 'radio'; player: number; say: string }
   /** Hit points are absolute; amount is the damage taken. root is the victim's vehicle */
   | { t: number; k: 'damage'; victim: number; root: number; attacker: number; weapon: string; projectile: string; amount: number; hp: number; max: number }
   /** A tracked projectile's flight ended; hit: it damaged something. root: what it damaged first, 0 none */

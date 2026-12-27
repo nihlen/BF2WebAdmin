@@ -29,6 +29,8 @@ export type Settings = {
   /** The controls go when the mouse rests while it plays */
   autoHide: boolean
   skipDead: boolean
+  /** The timeline and the round list tell who won what is still to come */
+  spoilers: boolean
   autoSlow: boolean
 }
 
@@ -52,6 +54,7 @@ const defaults: Settings = {
   gameHud: true,
   autoHide: true,
   skipDead: true,
+  spoilers: true,
   autoSlow: false,
 }
 

@@ -11,7 +11,7 @@ export const MAX_GAP = 4
 const MAX_STEP = 20
 
 /** The last sample at or before tick, -1 before the first */
-export function indexAt(ticks: Int32Array, tick: number) {
+export function indexAt(ticks: ArrayLike<number>, tick: number) {
   let low = 0
   let high = ticks.length - 1
   if (high < 0 || tick < ticks[0]) return -1

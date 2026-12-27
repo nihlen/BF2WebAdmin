@@ -2,41 +2,54 @@ import { formatTicks, teamVar, weaponName } from '../format-text'
 import { hasPlayers } from '../match'
 import { cn } from '@/lib/utils'
 import { useHudState, useScene } from './context'
+import { MANY_ROUNDS, useCrewColors, wonBy } from './rounds'
 
-/** The crews (without one that has nobody), the score (with rounds only), the round and its clock, and a pip per round won */
-export function Scoreboard() {
+/**
+ * The crews (without one that has nobody), the score (with rounds only), the round and its clock (they open the list of rounds),
+ * and a pip per round, or of many only for the last ones played
+ */
+export function Scoreboard({ listed, onRounds }: { listed: boolean; onRounds: () => void }) {
   const { match } = useScene()
   const crews = useHudState((s) => s.crews?.map((c) => ({ name: c.name, team: c.team, score: match.rounds.length ? c.score : null, alive: c.alive })))
   const { round, clock, live, replaying, stream } = useHudState((s) => ({ round: s.round, clock: Math.floor(s.roundClock / 30), live: s.live, replaying: s.replaying, stream: s.stream !== null }))
   // Of a recording that still runs, the rounds up to the live point
   const begun = useHudState((s) => match.rounds.filter((r) => r.start <= s.end).length)
+  const colors = useCrewColors()
   if (!crews) return null
   const info = match.rounds[round]
+  const many = match.rounds.length > MANY_ROUNDS
 
   return (
     <div className="flex flex-col items-center">
       <div className="flex items-stretch overflow-hidden rounded-b-md">
         {hasPlayers(match.crews[0]) && <Side crew={crews[0]} index={0} />}
-        <div className="flex w-[104px] flex-col items-center justify-center bg-[#eef1f6] px-2 py-1 text-[#0c0f14] max-sm:w-[72px]" aria-live="off">
+        <button
+          type="button"
+          className="pointer-events-auto flex w-[104px] flex-col items-center justify-center bg-[#eef1f6] px-2 py-1 text-[#0c0f14] enabled:hover:bg-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#1c6fd6] max-sm:w-[72px]"
+          disabled={begun < 2}
+          aria-expanded={listed}
+          title={begun < 2 ? undefined : 'All rounds'}
+          onClick={onRounds}
+        >
           <span className="text-[22px] leading-none font-semibold tracking-tight max-sm:text-[17px]">{match.rounds.length ? formatTicks(Math.max(clock, 0) * 30) : 'Live'}</span>
           <span className="mt-0.5 text-[11px] leading-none font-medium text-[#4a5261]">
             {replaying ? 'Replay' : info ? (live ? <>Round {info.number}{!stream && match.rounds.at(-1)!.number === match.rounds.length && <span className="max-sm:hidden"> of {match.rounds.length}</span>}</> : 'Round over') : match.rounds.length ? 'Warm-up' : 'No rounds'}
           </span>
-        </div>
+        </button>
         {hasPlayers(match.crews[1]) && <Side crew={crews[1]} index={1} />}
       </div>
       {match.scoreFrom > 0 && <span className="mt-1 text-[11.5px] text-white/80 [text-shadow:0_1px_3px_#000]">Score since round {match.scoreFrom}</span>}
       {begun > 1 && (
         // As wide as the names above, however many rounds
-        <ol className={cn('mt-1.5 flex w-0 min-w-full justify-center px-2', begun > 40 ? 'gap-px' : 'gap-1 max-sm:gap-0.5')} aria-label="Rounds">
-          {match.rounds.slice(0, begun).map((r) => {
+        <ol className="mt-1.5 flex w-0 min-w-full justify-center gap-1 px-2 max-sm:gap-0.5" aria-label={many ? 'The last rounds' : 'Rounds'}>
+          {match.rounds.slice(many ? Math.max(round + (live ? 0 : 1) - 10, 0) : 0, many ? round + (live ? 0 : 1) : begun).map((r) => {
             const done = r.index < round || (r.index === round && !live)
-            const team = r.winner === 0 || r.winner === 1 ? r.teams[r.winner] : 0
+            const crew = wonBy(r)
             return (
               <li
                 key={r.index}
                 className={cn('h-1.5 w-5 min-w-0 rounded-[1px] bg-white/25', r.index === round && live && 'bg-white')}
-                style={done && team ? { background: teamVar(team) } : undefined}
+                style={done && crew !== null ? { background: colors[crew] } : undefined}
                 title={`Round ${r.number}`}
               />
             )

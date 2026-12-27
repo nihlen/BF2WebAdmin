@@ -124,6 +124,13 @@ export function createMockReplay(roundCount = 5, seed = 7): Replay {
     PLAYERS.forEach((_, player) => events.push({ t: tick + 5, k: 'spawn', player, p: toBf2(paths[player >> 1][0]) }))
     if (r === 0) events.push({ t: roundStart - 60, k: 'chat', player: 0, name: PLAYERS[0].name, channel: 'Global', text: 'glhf' }, { t: roundStart - 20, k: 'chat', player: 3, name: PLAYERS[3].name, channel: 'Global', text: 'gl' })
 
+    // The radio menu: each spots the enemy once, and their mate answers
+    PLAYERS.forEach((p, player) => {
+      const t = roundStart + 60 + player * 40
+      const [x, , z] = toBf2(paths[1 - (player >> 1)][t - tick] ?? new Vector3())
+      events.push({ t, k: 'spot', player, root: roots[1 - (player >> 1)], x, z }, { t: t + 1, k: 'radio', player, say: 'spotted' }, { t: t + 35, k: 'radio', player: player ^ 1, say: p.seat ? 'roger' : 'thanks' })
+    })
+
     const health = [1, 1]
     const tracks = [0, 1].map(() => ({ ticks: new Column(), pos: new Column(), rot: new Column(), health: new Column(), team: new Column() }))
     const pending: { t: number; victimSide: number; amount: number; attacker: number; weapon: string; projectile: string }[] = []

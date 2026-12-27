@@ -41,7 +41,7 @@ import { TICK_RATE } from '../types'
 import { useHudState, useScene } from './context'
 import { Timeline } from './timeline'
 
-export type Panel = 'missiles' | 'stats' | 'view' | 'help' | null
+export type Panel = 'missiles' | 'stats' | 'view' | 'help' | 'rounds' | null
 
 export const cameras: { mode: CameraMode; label: string; key: string; icon: React.ComponentType; title: string }[] = [
   { mode: 'auto', label: 'Director', key: 'G', icon: Clapperboard, title: 'Picks the shots by itself, from the launches and kills it knows are coming' },

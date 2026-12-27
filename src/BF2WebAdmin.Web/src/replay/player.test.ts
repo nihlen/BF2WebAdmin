@@ -9,7 +9,8 @@ import { launchPriority, planShots, shotAt } from './director.ts'
 import { type HullMesh, hullDistance, hullMesh, measureHulls } from './hull.ts'
 import { buildMatch, crewTitles, hasPlayers, isAttackHeli, launchKeyTick, type Match, passedNear, rideEnd, roundIndexAt, scoreAt, steeredUntil, summaryCrews } from './match.ts'
 import { createMockReplay } from './mock.ts'
-import { launchText, plainText } from './format-text.ts'
+import { hitOn, hitText, launchText, objectName, plainText } from './format-text.ts'
+import { Radio } from './radio.ts'
 import { settleFlights, settleReplay, steadyCamera } from './settle.ts'
 import { computeStats } from './stats.ts'
 import { indexAt, presentAt, samplePosition, sampleRotation, sampleVelocity } from './track.ts'
@@ -161,6 +162,48 @@ test('a helicopter without an enemy in it is an object', () => {
   const launch = buildMatch(parked).launches[hit.index]
   assert.equal(launch.outcome, 'object')
   assert.equal(launch.closest, null)
+})
+
+test('a hit says what it was on, and one that is not on the rewound hull is rare', () => {
+  const launch = match.launches.find((l) => l.kind === 'tv' && l.outcome === 'kill')!
+  const collision = { ...launch.trace!.collisions[0], kind: 'object' as const, rootTemplate: 'AHE_Z10', part: 'ahe_z10', player: -1, rewound: true }
+  const on = (change: Partial<typeof collision>, lagMs = 150) => hitOn({ outcome: 'kill', lagMs, trace: { ...launch.trace!, collisions: [{ ...collision, ...change }] } })!
+  const words = (change: Partial<typeof collision>, lagMs?: number) => [hitText(on(change, lagMs)), on(change, lagMs).rare]
+  assert.deepEqual(words({}), ['Hull, rewound', false])
+  assert.deepEqual(words({ rewound: false }), ['Hull, direct', true])
+  // Bots have no lag: nothing to rewind is nothing rare
+  assert.deepEqual(words({ rewound: false }, 0), ['Hull, direct', false])
+  assert.deepEqual(words({ part: 'ahe_z10_MainRotor', rewound: false }), ['Main rotor, direct', true])
+  assert.deepEqual(words({ part: 'us_heavy_soldier', player: 3 }), ['Crew, rewound', true])
+  assert.deepEqual(words({ part: 'ahe_z10_left_door', rewound: false }), ['Left door, direct', true])
+  assert.equal(hitOn({ ...launch, outcome: 'object' }), null)
+})
+
+test('map objects have names people know', () => {
+  assert.deepEqual(['nc_birch_cluster02', 'lrgstrgbuilding_03', 'fence_corrugated_3x12m', 'nc_some_statue_01'].map(objectName), ['a tree', 'a building', 'a fence', 'some statue'])
+})
+
+test('the radio menu is open around a click, with what was clicked lit, and the message stays a moment', () => {
+  const said = structuredClone(replay)
+  said.events = []
+  addEvents(said, { t: 1000, k: 'radio', player: 1, say: 'spotted' }, { t: 1100, k: 'radio', player: 1, say: 'roger' }, { t: 1200, k: 'radio', player: 1, say: '99' })
+  const radio = new Radio(said)
+  assert.equal(radio.rose(1, 990), null)
+  assert.deepEqual(radio.rose(1, 1000), { open: 1, lit: 'spotted' })
+  const closing = radio.rose(1, 1001)!
+  assert.ok(closing.open > 0 && closing.open < 1)
+  assert.equal(radio.rose(1, 1003), null)
+  // The pointer goes from the middle to the line
+  assert.equal(radio.rose(1, 1094)?.lit, 'spotted')
+  assert.equal(radio.rose(1, 1099)?.lit, 'roger')
+  assert.equal(radio.rose(0, 1000), null)
+  assert.equal(radio.text(1, 999), null)
+  assert.equal(radio.text(1, 1000), 'Spotted')
+  assert.equal(radio.text(1, 1080), null)
+  assert.equal(radio.text(1, 1101), 'Roger that')
+  // A message without a name, as of another mod, is nothing
+  assert.equal(radio.text(1, 1201), null)
+  assert.equal(radio.rose(1, 1200), null)
 })
 
 test('chat loses the colour and font codes of the game', () => {

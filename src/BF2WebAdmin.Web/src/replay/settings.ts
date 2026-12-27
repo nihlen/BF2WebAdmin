@@ -4,6 +4,8 @@ import { useSyncExternalStore } from 'react'
 
 export type Settings = {
   quality: 'low' | 'high'
+  /** As the game's, which ends the view (610 m on Dalian 2v2), or thin: the whole map */
+  fog: 'game' | 'thin'
   fov: number
   sensitivity: number
   /** On the helicopters: names and health, silhouettes through the terrain, trails, aim lines, hitboxes */
@@ -17,6 +19,8 @@ export type Settings = {
   /** Tracers, smoke, missile exhausts and explosions */
   effects: boolean
   minimap: boolean
+  /** What players say with the radio menu, spotting too: at the helicopters and the menu in their own picture */
+  radio: boolean
   chat: boolean
   killFeed: boolean
   crewPanels: boolean
@@ -36,6 +40,7 @@ export type Settings = {
 
 const defaults: Settings = {
   quality: 'high',
+  fog: 'game',
   fov: 63,
   sensitivity: 1,
   plates: true,
@@ -46,6 +51,7 @@ const defaults: Settings = {
   hitboxes: false,
   effects: true,
   minimap: true,
+  radio: true,
   chat: true,
   killFeed: true,
   crewPanels: true,

@@ -1,9 +1,23 @@
-import { type IUniform, ShaderMaterial, type ShaderMaterialParameters, type Texture, UniformsLib, UniformsUtils } from 'three'
+import { type IUniform, ShaderChunk, ShaderMaterial, type ShaderMaterialParameters, type Texture, UniformsLib, UniformsUtils } from 'three'
 
 // What the arena's materials share. BF2's shaders (Shaders/*.fx in the game's editor) multiply sRGB numbers: colour map x
 // detail map x light x 2. The arena does the same sums on the same numbers, then hands three.js the linear colour.
 
 export type Uniforms = Record<string, IUniform>
+
+/**
+ * The game's fog in three.js's place for it, for everything in the scene: a FogExp2 with a density below 0 is one that
+ * grows with the cube of the distance and is complete at -1 / density (calcFog in RaCommon.fx with a fogStartEndAndBase
+ * of 0/end/0). Nothing is drawn behind that, as in the game: a mountain there would stand out against the clouds. Other
+ * densities are what they were
+ */
+export const gameFogDensity = (end: number) => -1 / end
+const EXP2 = 'float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );'
+const GAME_FOG = /* glsl */ `
+  if (- fogDensity * vFogDepth >= 1.0) discard;
+  float fogFactor = fogDensity < 0.0 ? pow(max(- fogDensity * vFogDepth, 0.0), 3.0) : 1.0 - exp(- fogDensity * fogDensity * vFogDepth * vFogDepth);`
+if (ShaderChunk.fog_fragment.includes(EXP2)) ShaderChunk.fog_fragment = ShaderChunk.fog_fragment.replace(EXP2, GAME_FOG)
+else if (!ShaderChunk.fog_fragment.includes(GAME_FOG)) throw new Error("three.js's fog has changed: arena-shading.ts")
 
 export const GAME_TO_LINEAR = /* glsl */ `
 /** The game clips at 1, which turns its sunlit sand into flat patches: roll off instead */

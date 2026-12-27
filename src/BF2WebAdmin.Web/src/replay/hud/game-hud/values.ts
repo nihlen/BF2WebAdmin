@@ -121,7 +121,7 @@ export class GameHudReader {
       missile: riding !== null,
       missileLife: riding ? clamp(1 - (tick - riding.ticks[0]) / TV_FLIGHT_TICKS) : 0,
       cursor: this.scene.tvCursor(),
-      rose: this.scene.radio.rose(id, tick),
+      rose: this.scene.settings.radio ? this.scene.radio.rose(id, tick) : null,
     }
   }
 

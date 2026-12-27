@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import struct
 import zipfile
 
 import numpy as np
@@ -53,7 +54,7 @@ class Builder:
         self.common = zipfile.ZipFile(os.path.join(args.objects, "Common_client.zip"))
         self.common_names = {n.lower(): n for n in self.common.namelist()}
         self.pack = Pack()
-        self.meta = {"version": 2, "name": args.name}
+        self.meta = {"version": 3, "name": args.name}
         self.pool = futures.ThreadPoolExecutor(8)
         self.images = []
         self.meshes = {}
@@ -379,8 +380,8 @@ class Builder:
             a = atlases[path]
             H, W = a.shape[:2]
             if a[..., 2].max() == 0:
-                # Some were made without the sky's light: their shaded sides would be black
-                a = np.dstack([a[..., 0], a[..., 1], np.full((H, W), 150, np.uint8)])
+                # Some were made without the sky's light. The game has it full on them (the oil tanks of dalian_2_v_2)
+                a = np.dstack([a[..., 0], a[..., 1], np.full((H, W), 255, np.uint8)])
             crop = a[round(v * H):round((v + h) * H), round(u * W):round((u + w) * W)]
             size = (max(crop.shape[1] // 2, 4), max(crop.shape[0] // 2, 4))
             items.append((key, np.asarray(Image.fromarray(crop).resize(size, Image.BOX))))
@@ -484,12 +485,29 @@ class Builder:
             "terrainSun": "terrain.suncolor", "terrainSky": "terrain.gicolor", "staticSun": "lightmanager.staticsuncolor",
             "staticSky": "lightmanager.staticskycolor", "treeSun": "lightmanager.treesuncolor", "treeAmbient": "lightmanager.treeambientcolor",
         }.items()}
-        # The game ends its view at 610 m; the replay's cameras look across the map, so the haze is much thinner
-        self.meta["fog"] = {"color": srgb_hex(horizon), "density": 0.00055}
+        # The game's own fog, which ends its view, and a much thinner one to look across the map
+        start, end, base, _ = vec("renderer.fogstartendandbase")
+        assert start == 0 and base == 0, "arena-shading.ts knows the fog of levels that start it at 0 and have no base"
+        self.meta["fog"] = {"color": srgb_hex(horizon), "density": 0.00055, "game": {"color": srgb_hex(vec("renderer.fogcolor") / 255), "end": end}}
         water = bf2files.con_values(f"{self.level}/server/Water.con")
-        color, specular = ([float(v) for v in water[k].split("/")] for k in ("renderer.watercolor", "renderer.waterspecularcolor"))
-        self.meta["water"] = {"color": color[:3], "specular": specular}
-        self.image("textures.bin", "waves", wave_normals(256), lossless=True)
+        color, specular, scroll = ([float(v) for v in water[k].split("/")] for k in ("renderer.watercolor", "renderer.waterspecularcolor", "renderer.waterscroll"))
+        self.meta["water"] = {
+            "color": color[:3], "specular": specular, "power": float(water["renderer.waterspecularpower"]),
+            "scroll": scroll, "cycle": float(water["renderer.wateranimspeed"]),
+        }
+        waves = self.water_volume()
+        self.meta["water"]["waves"] = len(waves)
+        for i, layer in enumerate(waves):
+            self.image("textures.bin", f"waves{i}", layer, lossless=True)
+
+    def water_volume(self):
+        """The game's waves: the slices of a 3D normal map, 16 bits a texel"""
+        data = self.common.read("Textures/watervolume.dds")
+        height, width, _, depth = struct.unpack("<4I", data[12:28])
+        assert struct.unpack("<I", data[88:92])[0] == 16, "watervolume.dds is not R5G6B5"
+        v = np.frombuffer(data, "<u2", width * height * depth, 128).reshape(depth, height, width)
+        channels = [(v >> 11) / 31, ((v >> 5) & 63) / 63, (v & 31) / 31]
+        return np.round(np.stack(channels, -1) * 255).astype(np.uint8)
 
     def play_area(self):
         """Around the helicopters' spawns in the 2v2 game mode"""
@@ -550,23 +568,6 @@ def watermark(tris):
     i = tris.ravel()
     high = np.maximum.accumulate(np.concatenate([[-1], i[:-1]])) + 1
     return (high - i).reshape(-1, 1)
-
-
-def wave_normals(size, seed=4):
-    """A tiling normal map of wind waves (a sum of random waves with a falling spectrum)"""
-    rng = np.random.default_rng(seed)
-    f = np.fft.fftfreq(size) * size
-    fx, fy = np.meshgrid(f, f)
-    k = np.hypot(fx, fy)
-    wind = np.abs(np.cos(np.arctan2(fy, fx) - 0.7)) ** 1.5 + 0.15
-    amplitude = np.where((k > 1.5) & (k < 80), np.maximum(k, 1) ** -1.9 * wind, 0)
-    spectrum = amplitude * np.exp(2j * np.pi * rng.random((size, size)))
-    h = np.fft.ifft2(spectrum).real
-    dx, dy = np.roll(h, -1, 1) - np.roll(h, 1, 1), np.roll(h, -1, 0) - np.roll(h, 1, 0)
-    s = 0.28 / max(dx.std(), dy.std())
-    n = np.stack([-dx * s, -dy * s, np.ones_like(h)], -1)
-    n /= np.linalg.norm(n, axis=-1, keepdims=True)
-    return np.round((n * 0.5 + 0.5) * 255).astype(np.uint8)
 
 
 def main():

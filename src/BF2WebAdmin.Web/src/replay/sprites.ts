@@ -92,7 +92,7 @@ const fragmentShader = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 uniform sampler2D uMap;
 uniform vec3 uFogColor;
-uniform vec3 uFog;      // density (exponential), or near and far
+uniform vec3 uFog;      // density (exponential; below 0 the game's, arena-shading.ts), or near and far
 varying vec2 vUvA;
 varying vec2 vUvB;
 varying vec4 vColor;
@@ -107,9 +107,9 @@ void main() {
     t = vec4(1.0, 1.0, 1.0, k * k * k);
   } else t = mix(texture2D(uMap, vUvA), texture2D(uMap, vUvB), vMisc.x);
   float alpha = t.a * vColor.a;
-  if (alpha < 0.002) discard;
+  if (alpha < 0.002 || -uFog.x * vDepth >= 1.0) discard;
   vec3 color = t.rgb * vColor.rgb * (1.0 + vMisc.z * 0.45);
-  float fog = uFog.x > 0.0 ? 1.0 - exp(-uFog.x * uFog.x * vDepth * vDepth) : smoothstep(uFog.y, uFog.z, vDepth);
+  float fog = uFog.x < 0.0 ? pow(-uFog.x * vDepth, 3.0) : uFog.x > 0.0 ? 1.0 - exp(-uFog.x * uFog.x * vDepth * vDepth) : smoothstep(uFog.y, uFog.z, vDepth);
   color = mix(color, uFogColor * (1.0 - vMisc.y), fog);
   gl_FragColor = vec4(color, 1.0);
   #include <tonemapping_fragment>

@@ -28,6 +28,7 @@ const started = performance.now()
 const arena = await loadArena(params.get('map') ?? 'dalian_2_v_2', [], scene, renderer, () => {}, new AbortController().signal)
 const ms = Math.round(performance.now() - started)
 if (params.get('q') === 'low') arena.setQuality('low')
+arena.setFog(params.get('fog') === 'thin' ? 'thin' : 'game')
 if (params.has('shadow')) {
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = PCFShadowMap

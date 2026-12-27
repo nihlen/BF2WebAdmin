@@ -59,11 +59,13 @@ const BLEND_DISTANCE = 260
 /** A TV missile flies 120 ticks, then it is gone */
 const TV_LIFE_SECONDS = 4
 
-/** The cameras on a player: their helicopter's wreck while they are dead */
 /** The cameras that need a missile */
 const ON_MISSILE: CameraMode[] = ['missile', 'tv', 'impact']
 /** A flight lasts a second or two: a picked missile plays this slowly, until another speed is chosen */
 const MISSILE_SPEED = 0.25
+/** The cameras no player has */
+const OUTSIDE: CameraMode[] = ['free', 'top', 'versus', 'orbit', 'flyby', 'impact']
+/** The cameras on a player: their helicopter's wreck while they are dead */
 const FOLLOWING: CameraMode[] = ['pov', 'cockpit', 'chase', 'orbit', 'flyby']
 
 export type LoadProgress = { map: number; models: number }
@@ -133,7 +135,7 @@ export class ReplayScene {
   private readonly soldierGeometry = new CapsuleGeometry(0.35, 1.1, 4, 10)
   /** What the viewer set, and what is drawn of it: without the overlays while `clean` */
   private preferences: Settings
-  private settings: Settings
+  settings: Settings
   private clean = false
 
   private mode: CameraMode = 'follow'
@@ -349,6 +351,7 @@ export class ReplayScene {
     this.lastTime = performance.now()
     // The first picture with everything in it, and its shaders, before the loading screen goes
     this.updateCamera(0, 0, true)
+    this.updateFog()
     this.updateVehicles(this.clock.tick, 0)
     this.arena.update(this.camera, 0, this.clock.tick)
     this.camera.updateMatrixWorld()
@@ -672,6 +675,7 @@ export class ReplayScene {
     this.lastTick = tick
 
     this.updateCamera(dtMs, jumped ? 0 : dt, jumped)
+    this.updateFog()
     this.updateVehicles(tick, jumped ? 0 : dt)
     this.updateSoldiers(tick)
     this.updateMissileTrails(tick)
@@ -853,6 +857,11 @@ export class ReplayScene {
     }
     applyFrame(this.camera, frame)
     this.setNear(frame)
+  }
+
+  /** A player's picture has the fog the player saw, a camera high over the map can still see it */
+  private updateFog() {
+    this.arena?.setFog(this.settings.fog, OUTSIDE.includes(this.shownMode) ? this.camera.position.y - this.seaLevel : 0)
   }
 
   /** The head-up display's frame is 28 cm from the pilot's eyes */
@@ -1075,7 +1084,7 @@ export class ReplayScene {
           if (text !== plate.text) plate.name.textContent = plate.text = text
           let said = ''
           for (const p of crew) {
-            const say = this.radio.text(p.id, tick)
+            const say = this.settings.radio && this.radio.text(p.id, tick)
             if (say) said = crew.length > 1 ? `${shortName(this.world.nameOf(p.id, tick))}: ${say}` : say
           }
           if (said !== plate.said) plate.say.textContent = plate.said = said

@@ -341,7 +341,7 @@ export function StatsPanel({ onClose }: { onClose: () => void }) {
 type BooleanSetting = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
 const toggles: { title: string; items: [BooleanSetting, string][] }[] = [
   { title: 'On the helicopters', items: [['plates', 'Names and health'], ['xray', 'Silhouettes through terrain (X)'], ['trails', 'Flight trails'], ['missileTrails', 'TV missile paths'], ['aimLines', 'Aim lines'], ['hitboxes', 'Hitboxes'], ['effects', 'Tracers, smoke and explosions']] },
-  { title: 'On the screen', items: [['crewPanels', 'Crew panels'], ['minimap', 'Minimap'], ['killFeed', 'Kill feed'], ['chat', 'Chat'], ['range', 'Distance and TV flight time'], ['gameHud', 'Battlefield 2 HUD in first person'], ['tvFilter', 'Black and white TV picture'], ['autoHide', 'Hide the controls while it plays']] },
+  { title: 'On the screen', items: [['crewPanels', 'Crew panels'], ['minimap', 'Minimap'], ['killFeed', 'Kill feed'], ['chat', 'Chat'], ['radio', 'Radio messages and spotting'], ['range', 'Distance and TV flight time'], ['gameHud', 'Battlefield 2 HUD in first person'], ['tvFilter', 'Black and white TV picture'], ['autoHide', 'Hide the controls while it plays']] },
   { title: 'Playback', items: [['skipDead', 'Skip the time between rounds'], ['spoilers', 'Results ahead on the timeline'], ['autoSlow', 'Slow motion on kills']] },
 ]
 
@@ -370,6 +370,13 @@ export function ViewPanel({ onClose, chat }: { onClose: () => void; chat: boolea
         ))}
         {range('fov', 'Outside view', 30, 80, 1, `${settings.fov}°`)}
         {range('sensitivity', 'Mouse speed', 0.3, 3, 0.1, settings.sensitivity.toFixed(1))}
+        <label className="flex items-center gap-3 px-3 py-1 text-[13px]">
+          <span className="w-24 text-white/80">Fog</span>
+          <select className="replay-btn !h-7 flex-1 bg-white/10 [&>option]:bg-[#141821]" value={settings.fog} onChange={(e) => updateSettings({ fog: e.target.value as Settings['fog'] })}>
+            <option value="game">As in the game</option>
+            <option value="thin">Thin, to see the whole map</option>
+          </select>
+        </label>
         <label className="flex items-center gap-3 px-3 py-1 text-[13px]">
           <span className="w-24 text-white/80">Quality</span>
           <select className="replay-btn !h-7 flex-1 bg-white/10 [&>option]:bg-[#141821]" value={settings.quality} onChange={(e) => updateSettings({ quality: e.target.value as Settings['quality'] })}>

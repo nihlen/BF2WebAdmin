@@ -40,16 +40,21 @@ it.
 
 A plant is lit as a whole, by the overgrowth's shadow map (`OvergrowthShadowmap.raw`: 1 in the sun, about 0.55 in a hill's
 shade), not by the terrain's lightmap: neighbours are equally bright. `version` in `arena.json` goes up when the player
-needs new data (2 since the plants have that light); the player shows no arena of another version.
+needs new data (2 since the plants have that light, 3 since the sea has the game's waves and the fog is the game's); the player shows no arena of another version.
 
-Some of it is not the game's: objects whose lightmap has no sky light get an even one, the haze is much thinner than the
-game's (which ends the view at 610 m), and the sea's depth comes from the heightmap.
+The sea is the game's Water3D shader with `Water.con`'s numbers and the slices of its wave volume
+(`Common_client.zip/Textures/watervolume.dds`, `waves0` to `waves7`). Its highlight is wide (power 12): towards the sun half
+the sea is white, as in the game. `arena.json` has two fogs: the game's (`Sky.con`: the view ends at 610 m) and a thin one to
+look across the map. Objects whose lightmap has no sky light (the oil tanks) have all of it, as the game reads those files.
+
+Some of it is not the game's: the sea gets clear at the shore by the heightmap's depth, where the game's ends in steps, and
+the grass is a little larger and denser.
 
 ## Looking at it
 
 In `src/BF2WebAdmin.Web`, with `npx vite --port 5211 --strictPort` running:
 
-- `/dev/arena.html` shows the arena alone (`?q=low` the low quality, `?shadow=1` a box with a shadow, `?map=` another map)
+- `/dev/arena.html` shows the arena alone (`?q=low` the low quality, `?fog=thin` the thin fog, `?shadow=1` a box with a shadow, `?map=` another map)
 - `node dev/arena-shoot.mjs --out ../../artifacts/arena` takes screenshots from fixed cameras and prints draw calls,
   triangles and frame times
 - `node dev/arena-check.mjs` checks raycasts, dispose, an abort and the fallback to the live viewer's map

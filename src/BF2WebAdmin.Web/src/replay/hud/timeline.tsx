@@ -194,7 +194,7 @@ export function Timeline() {
         aria-valuemax={Math.round(whole / TICK_RATE)}
         aria-valuenow={second - Math.floor(startTick / TICK_RATE)}
         aria-valuetext={formatTicks(second * TICK_RATE - startTick)}
-        className={cn('relative cursor-pointer touch-none rounded-sm focus-visible:outline-2 focus-visible:outline-[#9cc7ff]', long ? 'h-[62px]' : 'h-[46px]')}
+        className={cn('relative cursor-pointer touch-none rounded-sm focus-visible:outline-2 focus-visible:outline-[#9cc7ff]', long ? 'h-[50px]' : 'h-[46px]')}
         onPointerDown={(e) => {
           if (e.button !== 0) return
           e.currentTarget.setPointerCapture(e.pointerId)
@@ -227,7 +227,7 @@ export function Timeline() {
         {/* The marks' lane above, the rounds below: the score's line takes both */}
         {line && (
           <>
-            <div className="absolute inset-x-0 top-0 h-[40px] overflow-hidden" aria-hidden>
+            <div className="absolute inset-x-0 top-0 h-[30px] overflow-hidden" aria-hidden>
               <div className="absolute inset-x-0 top-1/2 h-px bg-white/25" />
               {spoilers && <div className="absolute inset-y-0 left-0 opacity-40" style={layer}><ScoreLine match={match} over={over} start={start} scale={scale} colors={colors} /></div>}
               <div ref={played} className="absolute inset-0">
@@ -245,7 +245,7 @@ export function Timeline() {
           {loop.loop && <div className="absolute inset-y-0 border-x-2 border-[var(--gold)] bg-[var(--gold)]/35" style={{ left: percent(loop.loop.from), width: `${((loop.loop.to - loop.loop.from) / span) * 100}%` }} />}
           {loop.from !== null && <div className="absolute inset-y-0 w-0.5 bg-[var(--gold)]" style={{ left: percent(loop.from) }} />}
         </div>
-        <div className={cn('absolute inset-x-0 top-0 overflow-x-clip', long && !line ? 'h-[40px]' : 'h-[24px]')} aria-hidden>
+        <div className={cn('absolute inset-x-0 top-0 overflow-x-clip', long && !line ? 'h-[30px]' : 'h-[24px]')} aria-hidden>
           <div className="absolute inset-y-0 left-0" style={layer}>{marks}</div>
         </div>
         {zoomed && (

@@ -213,19 +213,21 @@ tick and none in the next, so the estimate is an average over about a tenth of a
 
 ### Spotting and the radio
 
-A click in the game's radio menu (Q) reaches the server as a radio message, and one on an enemy also as a spot. The module
-sends both (stream 24) and a recording has them as events, for players of any team:
+A click in the game's radio menu (Q) reaches the server as a radio message, and "Spotted" also as a spot, unless the player
+pointed at the sky. The module sends both (stream 24) and a recording has them as events, for players of any team:
 
 | Event | Fields |
 |---|---|
-| `spot` | `player`, `root` (the net id of the vehicle or soldier that was spotted), `x` and `z` (where the click was, on the map) |
+| `spot` | `player`, `root` (the net id of the vehicle or soldier that was spotted; 0 when there was none, and the game put its question mark on the ground), `x` and `z` (where the click was, on the map) |
 | `radio` | `player`, `say`: `spotted`, `roger`, `negative`, `thanks`, `sorry`, `backup`, `getIn`, `ammo`, `repair`, `bailOut`, `go`, `pickup`, `medic`, `follow`; other messages (the commander's, the game's own) are not recorded |
 
-A spot comes with its `radio` event a tick or two before or after it; a click at nothing has only that one. In the player's
+A spot comes with its `radio` event a tick or two before or after it. The player's own game decides what was spotted: an
+enemy near the crosshair and within its view (610 m), in a vehicle or on foot. The replay player shows both kinds alike. In the player's
 own picture the menu opens as in the game, with what they clicked lit (`src/replay/radio.ts`); in every other view the
 message is at their helicopter's name for 2.5 s. When Q was pressed is not known: the menu is drawn open for a tenth of a
 second before a click on "Spotted", which is where the pointer starts, and for a quarter before another line. Page Up and
 Page Down send "Roger that" and "Negative" without the menu; the server cannot tell, so the menu is drawn for them too.
+"Radio messages and spotting" in the View panel hides all of it.
 
 ### Many rounds, and which missiles were special
 
@@ -275,3 +277,7 @@ BF2v2 reads the recordings through `/api/replays` with the API key.
 
 The player's own maps and models are under `${viewerAssets()}/arena/`, beside the live viewer's (`maps/`, `models/`), which
 it falls back to for a map without an arena build. The download for one map with its models stays under 20 MB in total.
+
+The arena has the game's fog: it grows with the cube of the distance and ends the view (at 610 m on Dalian 2v2), as the
+players saw it. For a camera outside the helicopters that is more than 200 m over the sea the fog moves away with the height, or
+Tactical would show nothing else. "Fog: Thin" in the View panel shows the whole map (`setFog` in `arena.ts`).

@@ -51,8 +51,10 @@ export interface ArenaMeta {
   sky: { uOffset: number; horizonColor: string }
   sun: { direction: Vec; flare: Vec }
   light: Record<'terrainSun' | 'terrainSky' | 'staticSun' | 'staticSky' | 'treeSun' | 'treeAmbient', Vec>
-  fog: { color: string; density: number }
-  water: { color: Vec; specular: [number, number, number, number] }
+  /** A thin haze to look across the map, and the game's own fog, behind which it draws nothing */
+  fog: { color: string; density: number; game: { color: string; end: number } }
+  /** Water.con; waves: the slices of the wave volume; cycle: seconds for ten rounds through it */
+  water: { color: Vec; specular: [number, number, number, number]; power: number; scroll: [number, number]; cycle: number; waves: number }
   bounds: { min: Vec; max: Vec }
   files: { name: string; bytes: number }[]
   sections: Record<string, Section>
@@ -64,7 +66,7 @@ export async function loadMeta(base: string, signal: AbortSignal): Promise<Arena
     const response = await fetch(`${base}/arena.json`, { signal })
     if (!response.ok || !response.headers.get('content-type')?.includes('json')) return null
     const meta = (await response.json()) as ArenaMeta
-    return meta.version === 2 ? meta : null
+    return meta.version === 3 ? meta : null
   } catch (e) {
     signal.throwIfAborted()
     console.warn('No arena', e)

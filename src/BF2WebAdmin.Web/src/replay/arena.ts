@@ -4,10 +4,12 @@ import { disposeTree, FOG_DENSITY, loadMapWorld } from '@/viewer/world'
 import { loadGrass } from './arena-grass'
 import { loadRoads, StaticObjects } from './arena-objects'
 import { ArenaPack, loadMeta } from './arena-pack'
+import { gameFogDensity } from './arena-shading'
 import { Heights, Terrain } from './arena-terrain'
 import { loadSkyAndWater } from './arena-water'
 import type { BuiltObject } from './built'
 import { BuiltModels } from './built-models'
+import type { Settings } from './settings'
 
 // The replay player's world. A map with an arena build (tools/arena-map) gets that; another one the live viewer's map
 // (viewer/world.ts), which has the same coordinates.
@@ -28,6 +30,11 @@ export interface Arena {
   /** Every frame: the sky follows the camera, the water moves, levels of detail, what is built at the tick */
   update(camera: Camera, dt: number, tick: number): void
   setQuality(q: 'low' | 'high'): void
+  /**
+   * The game's fog, which ends the view, or a thin one. above: how high over the sea an outside camera is; from higher
+   * than anyone flies the game's fog would hide the whole map. A map without an arena has only a thin one
+   */
+  setFog(fog: Settings['fog'], above?: number): void
   dispose(): void
 }
 
@@ -73,7 +80,7 @@ async function buildArena(pack: ArenaPack, built: BuiltObject[], scene: Scene, r
   const parts = await Promise.allSettled([
     keep(Terrain.load(pack, renderer, heights, sunMap, skyMap)),
     keep(StaticObjects.load(pack, renderer, built.filter((o) => own.has(o.template)))),
-    keep(loadSkyAndWater(pack, sunMap)),
+    keep(loadSkyAndWater(pack, renderer, sunMap)),
     keep(BuiltModels.load(built.filter((o) => !own.has(o.template)))),
   ])
   const failed = parts.find((p) => p.status === 'rejected')
@@ -94,7 +101,8 @@ async function buildArena(pack: ArenaPack, built: BuiltObject[], scene: Scene, r
   sun.position.fromArray(meta.sun.direction).multiplyScalar(1000)
   group.add(sun, sun.target, sea.sky, terrain.outer, terrain.mesh, roads.mesh, grass.mesh, ...objects.meshes, models.group, sea.water)
   scene.add(group)
-  const fog = new FogExp2(meta.fog.color, meta.fog.density)
+  const colors = { game: new Color(meta.fog.game.color), thin: new Color(meta.fog.color) }
+  const fog = new FogExp2(colors.game.getHex(), gameFogDensity(meta.fog.game.end))
   scene.fog = fog
   scene.background = new Color(meta.fog.color)
   group.updateMatrixWorld(true)
@@ -125,6 +133,10 @@ async function buildArena(pack: ArenaPack, built: BuiltObject[], scene: Scene, r
       objects.detail = high ? 1 : 0.5
       objects.setNormalMaps(high)
       grass.enabled = high
+    },
+    setFog(which, above = 0) {
+      fog.color.copy(colors[which])
+      fog.density = which === 'game' ? gameFogDensity(Math.max(meta.fog.game.end, above * 3)) : meta.fog.density
     },
     dispose() {
       scene.remove(group)
@@ -187,6 +199,7 @@ async function loadFallback(map: string, built: BuiltObject[], scene: Scene, onP
       models.update(tick)
     },
     setQuality() {},
+    setFog() {},
     dispose() {
       models.dispose()
       dispose()

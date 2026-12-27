@@ -31,7 +31,7 @@ export const resultText = (r: RoundInfo, match: Match) => {
   return crew === null ? (r.winner === -1 ? 'Draw' : 'No result') : `${match.crews[crew].name} won in ${formatTicks(r.end - r.start)}`
 }
 
-const LINE_HEIGHT = 40
+const LINE_HEIGHT = 30
 
 /** Who is ahead and by how much: over the middle the left crew, under it the right one. start and scale in ticks */
 export const ScoreLine = memo(function ScoreLine({ match, over, start, scale, colors, className }: { match: Match; over: number; start: number; scale: number; colors: [string, string]; className?: string }) {

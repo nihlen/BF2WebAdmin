@@ -59,6 +59,8 @@ public enum AdminMessageType : ushort
     EvPlayerConnections = 0x121F,
     EvVoteBallot = 0x1220,
     EvTvAim = 0x1221,
+    EvSpotted = 0x1222,
+    EvRadio = 0x1223,
 
     CmdConsole = 0x1301,
     CmdSay = 0x1302,
@@ -142,6 +144,11 @@ public enum AdminStream : byte
     /// without the hook) answers Error 7 and keeps the link.
     /// </summary>
     TvAim = 23,
+    /// <summary>
+    /// Spotted and Radio events, what players say with the radio menu; only for a recording. An older module answers Error 7
+    /// and keeps the link.
+    /// </summary>
+    Radio = 24,
 }
 
 public enum ObjectRefKind : byte
@@ -247,6 +254,8 @@ public static class AdminProtocol
             AdminMessageType.EvVoteResult => new EvVoteResult(r.U32(), r.U32(), r.U32(), r.Str(), r.U8(), r.U16(), r.U16(), r.U16()),
             AdminMessageType.EvVoteBallot => new EvVoteBallot(r.U32(), r.U32(), r.U32(), r.U8(), r.U8()),
             AdminMessageType.EvTvAim => new EvTvAim(r.U32(), r.U32(), r.I16(), r.U32(), r.Vec(), r.Vec()),
+            AdminMessageType.EvSpotted => new EvSpotted(r.U32(), r.U32(), r.U8(), r.U32(), r.F32(), r.F32()),
+            AdminMessageType.EvRadio => new EvRadio(r.U32(), r.U32(), r.U8(), r.U8(), r.U8()),
             AdminMessageType.CmdConsole => new CmdConsole(r.U32(), r.Str()),
             AdminMessageType.CmdSay => new CmdSay(r.U32(), r.U8(), r.U8(), r.Str()),
             AdminMessageType.CmdTeleport => new CmdTeleport(r.U32(), ObjectRef.Read(ref r), r.U8(), r.Vec(), r.Vec()),
@@ -1268,6 +1277,23 @@ public sealed record EvTvAim(uint Seq, uint Tick, short Player, uint RootNetId, 
 {
     public override AdminMessageType Type => AdminMessageType.EvTvAim;
     protected override void WriteFields(AdminWriter w) => w.I16(Player).U32(RootNetId).Vec(Eye).Vec(Point);
+}
+
+/// <summary>
+/// A player's spot (stream 24): the vehicle or soldier they had under the crosshair when they clicked "Spotted", 0 for a
+/// place on the ground, and where the marker is. An <see cref="EvRadio"/> of the same player comes with it.
+/// </summary>
+public sealed record EvSpotted(uint Seq, uint Tick, byte Player, uint TargetNetId, float X, float Z) : AdminEvent(Seq, Tick)
+{
+    public override AdminMessageType Type => AdminMessageType.EvSpotted;
+    protected override void WriteFields(AdminWriter w) => w.Byte(Player).U32(TargetNetId).F32(X).F32(Z);
+}
+
+/// <summary>A radio message of a player (stream 24): its place among the mod's voice messages, and the engine's TargetChannel.</summary>
+public sealed record EvRadio(uint Seq, uint Tick, byte Player, byte Message, byte Channel) : AdminEvent(Seq, Tick)
+{
+    public override AdminMessageType Type => AdminMessageType.EvRadio;
+    protected override void WriteFields(AdminWriter w) => w.Byte(Player).Byte(Message).Byte(Channel);
 }
 
 /// <summary>

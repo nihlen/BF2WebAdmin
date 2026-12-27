@@ -600,9 +600,11 @@ public class ServerHealthTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ARecordingAsksForTheTvAims_AnOlderModulesError7KeepsTheLinkAndIsNotAskedAgain(bool hasTvAims)
+    [InlineData(AdminStream.TvAim, true)]
+    [InlineData(AdminStream.TvAim, false)]
+    [InlineData(AdminStream.Radio, true)]
+    [InlineData(AdminStream.Radio, false)]
+    public async Task ARecordingAsksForWhatOlderModulesLack_Error7KeepsTheLinkAndIsNotAskedAgain(AdminStream stream, bool has)
     {
         var server = Server(out _);
         var (session, module, run) = await ConnectAsync(server, BaseCapabilities);
@@ -610,25 +612,25 @@ public class ServerHealthTests
         server.Recorder.Arm();
         server.Applier.Subscribe(session, session.Capabilities);
 
-        Subscribe aims;
-        while ((aims = await module.ReadAsync() as Subscribe) is not { Stream: AdminStream.TvAim })
+        Subscribe asked;
+        while ((asked = await module.ReadAsync() as Subscribe) is null || asked.Stream != stream)
         {
         }
 
-        Assert.Empty(aims.Filters);
-        await module.SendAsync(hasTvAims
-            ? new OkReply(aims.RequestId)
-            : new ErrorMessage(aims.RequestId, AdminErrorCode.InvalidValue, "unknown stream"));
-        await WaitAsync(() => session.TvAims == hasTvAims);
+        Assert.Empty(asked.Filters);
+        await module.SendAsync(has
+            ? new OkReply(asked.RequestId)
+            : new ErrorMessage(asked.RequestId, AdminErrorCode.InvalidValue, "unknown stream"));
+        await WaitAsync(() => (stream == AdminStream.TvAim ? session.TvAims : session.Radio) == has);
 
         const ulong marker = 424243;
         server.Applier.Subscribe(session, session.Capabilities);
         session.Fire(id => new Ping(id, marker));
         var again = false;
         while (await module.ReadAsync() is var message && message is not Ping { Clock: marker })
-            again |= message is Subscribe { Stream: AdminStream.TvAim };
+            again |= message is Subscribe subscribe && subscribe.Stream == stream;
 
-        Assert.Equal(hasTvAims, again);
+        Assert.Equal(has, again);
         Assert.True(session.IsOpen);
         session.Close("test");
         await run;

@@ -63,6 +63,9 @@ public sealed class AdminSession
     /// <summary>Whether the module has the TV aim stream; null until it was asked.</summary>
     public bool? TvAims { get; set; }
 
+    /// <summary>Whether the module has the spots and radio messages stream; null until it was asked.</summary>
+    public bool? Radio { get; set; }
+
     public int SequenceGaps { get; private set; }
     public DateTimeOffset ConnectedAt { get; } = DateTimeOffset.UtcNow;
 

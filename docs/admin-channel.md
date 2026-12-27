@@ -81,8 +81,8 @@ repositories, retry policies and Discord webhooks are shared. A module reload di
   While a 3D viewer is open on the server, players, vehicles, projectiles and aim (stream 5) run at 30 Hz; the
   applier still hands the modules players and projectiles at the tracker rate and vehicles at 1 Hz.
   A match recording ([replays.md](replays.md)) runs them at 30 Hz too and adds the hits, shots and rockets (streams 16 to
-  18) and where TV missiles are aimed (stream 23). A module or an engine without stream 23 answers `Error` 7; WebAdmin
-  does not ask again on that link.
+  18), where TV missiles are aimed (stream 23) and what players spot and say on the radio (stream 24). A module or an
+  engine without stream 23 or 24 answers `Error` 7; WebAdmin does not ask for that one again on that link.
 - A player's team, alive state and vehicle come from events and snapshots. The player stream reports them too, and
   when it disagrees with the model for a second of game time (`StreamCorrectionDelay`: a latest-wins frame can be
   applied before an older event that is still queued), its values win, with the same team and vehicle events a

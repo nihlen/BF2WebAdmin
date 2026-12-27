@@ -696,6 +696,30 @@ public sealed class ReplayRecorder
         });
     }
 
+    /// <summary>
+    /// What a player says with the radio menu, by the message's place among the voice messages of the mod bf2
+    /// (openbf2-server-ext docs/admin-channel.md, "Radio"). Null for the others: announcements, orders and what the game says
+    /// for a player.
+    /// </summary>
+    internal static string? RadioMessage(int id) => id switch
+    {
+        112 => "roger",
+        113 => "negative",
+        114 => "thanks",
+        115 => "sorry",
+        >= 116 and <= 126 => "spotted",
+        129 => "pickup",
+        130 => "getIn",
+        135 => "medic",
+        136 => "backup",
+        138 => "ammo",
+        139 => "repair",
+        140 => "bailOut",
+        141 => "go",
+        143 => "follow",
+        _ => null,
+    };
+
     private object? ToEvent(AdminEvent e) => e switch
     {
         EvKill ev => new
@@ -703,6 +727,8 @@ public sealed class ReplayRecorder
             t = ev.Tick, k = "kill", victim = ev.Victim, attacker = ev.Attacker, weapon = ev.Weapon, kind = (int)ev.Kind, vp = Pos(ev.VictimPosition),
             ap = Pos(ev.AttackerPosition), vehicle = ev.VictimTemplate,
         },
+        EvSpotted ev => new { t = ev.Tick, k = "spot", player = (int)ev.Player, root = ev.TargetNetId, x = R(ev.X), z = R(ev.Z) },
+        EvRadio ev when RadioMessage(ev.Message) is { } say => new { t = ev.Tick, k = "radio", player = (int)ev.Player, say },
         EvDeath ev => new { t = ev.Tick, k = "death", player = ev.Player, p = Pos(ev.Position) },
         EvSpawn ev => new { t = ev.Tick, k = "spawn", player = ev.Player, p = Pos(ev.Position) },
         EvChat ev => new

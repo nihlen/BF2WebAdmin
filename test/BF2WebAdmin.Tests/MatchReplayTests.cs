@@ -303,6 +303,30 @@ public sealed class MatchReplayTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ASpotAndTheRadioMessagesOfThePlayersAreRecorded_WhatTheGameSaysForThemIsNot()
+    {
+        var store = Store();
+        var server = await WithPlayerAsync(store);
+        server.Recorder.Start("manual");
+        await TickAsync(server, FirstTick);
+        await server.Applier.OnMessageAsync(null!, new EvSpotted(1, FirstTick, 3, Heli, 210.456f, -112));
+        await server.Applier.OnMessageAsync(null!, new EvRadio(2, FirstTick + 1, 3, 117, 1));
+        await server.Applier.OnMessageAsync(null!, new EvRadio(3, FirstTick + 1, 3, 112, 1));
+        await server.Applier.OnMessageAsync(null!, new EvRadio(4, FirstTick + 1, 3, 14, 10));
+        await TickAsync(server, FirstTick + 1);
+        Assert.True(server.Recorder.Stop());
+        await server.Recorder.LastWrite;
+
+        var said = Read().Events.Where(e => (string)e["k"]! is "spot" or "radio").Select(e => e.ToJsonString()).ToList();
+        Assert.Equal(
+        [
+            $$"""{"t":{{FirstTick}},"k":"spot","player":3,"root":{{Heli}},"x":210.46,"z":-112}""",
+            $$"""{"t":{{FirstTick + 1}},"k":"radio","player":3,"say":"spotted"}""",
+            $$"""{"t":{{FirstTick + 1}},"k":"radio","player":3,"say":"roger"}""",
+        ], said);
+    }
+
     /// <summary>The web UI's format.test.ts reads the same file with the browser's decoder and expects the same numbers.</summary>
     [Fact]
     public void TheGoldenReplayReadsAsItWasRecorded()

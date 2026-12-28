@@ -459,7 +459,7 @@ function Hud({ back, chat = true, linked = true }: PlayerProps) {
   // Name plates and buttons do not take the canvas' drags: only the parts that need the pointer have it
   return (
     <div ref={root} className={cn('pointer-events-none absolute inset-0 flex flex-col', away && 'cursor-none')} data-observed={player}>
-      {withGameHud && <GameHud above={controls} onShow={setGameHud} />}
+      {withGameHud && <GameHud above={controls} away={away} onShow={setGameHud} />}
       <TeamInset inset={inset} gameHud={withGameHud} away={away} plain={hud !== 'full'} />
       {hudChanges > 0 && <HudModeNote key={hudChanges} mode={hud} />}
       {hud === 'full' && (
@@ -486,7 +486,11 @@ function Hud({ back, chat = true, linked = true }: PlayerProps) {
           <div className="absolute top-3 right-3 flex max-w-[46vw] flex-col items-end gap-2 max-[1500px]:top-14 max-sm:top-[74px]" style={{ marginTop: clear.feed }}>{settings.killFeed && <KillFeed />}</div>
 
           <div className="mt-auto" />
-          <div className="relative flex items-end justify-between gap-3 px-3 pb-2" style={overBars ? { marginBottom: gameHudBars } : undefined}>
+          {/* What stays of it goes down with the game's bars, unless the second picture has its place there */}
+          <div
+            className="relative flex items-end justify-between gap-3 px-3 pb-2 transition-transform duration-300"
+            style={{ marginBottom: overBars ? gameHudBars : undefined, transform: away && gameHud && !inset.box ? `translateY(${inset.controls}px)` : undefined }}
+          >
             <div className="flex flex-col gap-2" style={{ marginBottom: clear.left }}>
               {chat && settings.chat && <div className="replay-tall max-sm:mb-14"><Chat /></div>}
               {settings.crewPanels && <div className={cn('replay-tall max-sm:hidden', fades(settings.hidePanels))}><CrewPanel index={0} /></div>}

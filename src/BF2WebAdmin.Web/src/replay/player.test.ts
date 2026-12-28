@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Quaternion, Vector3 } from 'three'
-import { makeFrame, missilePose, type OrbitInput, Rigs } from './cameras.ts'
+import { makeFrame, missilePose, type OrbitInput, Rigs, rodeToTheEnd } from './cameras.ts'
 import { builtMatrix, builtObjects, standsAt } from './built.ts'
 import { PlaybackClock } from './clock.ts'
 import { launchPriority, planShots, shotAt } from './director.ts'
+import { Flash } from './flash.ts'
 import { type HullMesh, hullDistance, hullMesh, measureHulls } from './hull.ts'
-import { buildMatch, crewTitles, hasPlayers, isAttackHeli, launchKeyTick, type Match, passedNear, rideEnd, roundIndexAt, scoreAt, steeredUntil, summaryCrews } from './match.ts'
+import { buildMatch, crewTitles, hasPlayers, isAttackHeli, type Launch, launchKeyTick, type Match, passedNear, rideEnd, roundIndexAt, scoreAt, steeredUntil, summaryCrews } from './match.ts'
 import { createMockReplay } from './mock.ts'
 import { hitOn, hitText, launchText, objectName, plainText } from './format-text.ts'
 import { Radio } from './radio.ts'
@@ -606,6 +607,61 @@ test('a gunner who left their TV missile does not get back on it: the launcher s
       assert.equal(frame.label, at < rode ? 'TV missile' : at < 25 ? 'Gunner' : 'TV launcher', `rode ${rode}, tick ${at}`)
       assert.equal(frame.riding !== null, at < rode)
     }
+  }
+})
+
+test('a gunner is on their missile in a flight of a few ticks too, and its explosion is white while an earlier one flies on', () => {
+  const replay = createMockReplay()
+  const { track } = buildMatch(replay).launches.find((l) => l.kind === 'tv' && l.track && l.track.ticks.length > 40)!
+  const i = replay.projectiles.indexOf(track!)
+  const cut = { ...track!, ticks: track!.ticks.subarray(0, 6), pos: track!.pos.subarray(0, 18), rot: track!.rot.subarray(0, 18) }
+  const aim = replay.aims.find((x) => x.player === track!.owner)!
+  for (const [k, tick] of [...cut.ticks].entries()) {
+    const at = aim.ticks.indexOf(tick)
+    aim.relative[at] = 1
+    // As recorded: the camera is a metre from the missile from the launch on
+    aim.camPos.set([1.29, -0.27, [4, 7, 10.2, 13.9, 17.9, 22.1][k]], at * 3)
+  }
+  const match = buildMatch({ ...replay, projectiles: replay.projectiles.with(i, cut) })
+  const launch = match.launches.find((l) => l.track === cut)!
+  assert.equal(launch.left, launch.end)
+
+  const flash = new Flash([{ ...launch, start: launch.start - 30, end: launch.end + 60 }, launch], () => true)
+  flash.update(launch.end, new Vector3(1e4, 0, 0), false, launch.owner)
+  assert.equal(flash.mesh.visible, true)
+  flash.dispose()
+})
+
+test("a TV missile's explosion is white for the gunner who was on it until then, not for one who had left it", () => {
+  // Leaves it this many ticks before the end; -1 stays
+  for (const early of [-1, 1, 20]) {
+    const replay = createMockReplay()
+    const { track } = buildMatch(replay).launches.find((l) => l.kind === 'tv' && l.track && l.track.ticks.length > 40)!
+    const last = track!.ticks[track!.ticks.length - 1]
+    const aim = replay.aims.find((x) => x.player === track!.owner)!
+    for (let t = last - early + 1; early > 0 && t <= last; t++) {
+      const i = aim.ticks.indexOf(t)
+      aim.relative[i] = 1
+      aim.camPos.set([0, 0.57, 3.03], i * 3)
+    }
+    const match = buildMatch(replay)
+    const launch = { ...match.launches.find((l) => l.track === track)!, outcome: 'terrain' as Launch['outcome'] }
+    const c = { world: new ReplayWorld(replay, match), tick: 0, dt: 0, jumped: true, width: 1600, height: 900, fov: 63, seaLevel: 0, heightAt: () => -100, blockedAt: () => Infinity, killerOf: () => null, user: { yaw: 0, pitch: 0, zoom: 1 } as OrbitInput }
+    assert.equal(rodeToTheEnd(launch, c), early < 0, `${early} ticks early`)
+    // Who right-clicks as they hit a helicopter still sees it
+    for (const outcome of ['kill', 'hit'] as const) assert.equal(rodeToTheEnd({ ...launch, outcome }, c), early < 20, `${outcome}, ${early} ticks early`)
+
+    const flash = new Flash([launch], (l) => rodeToTheEnd(l, c))
+    const at = missilePose(launch, launch.end, c.world, makePose()).position
+    const far = at.clone().add(new Vector3(300, 0, 0))
+    const white = (eye: Vector3, tv: boolean, watching: number) => {
+      flash.update(launch.end, eye, tv, watching)
+      return flash.mesh.visible
+    }
+    assert.equal(white(far, false, launch.owner), early < 0, `their own view, ${early} ticks early`)
+    assert.equal(white(far, false, -1), false, 'anybody else far away')
+    assert.equal(white(at, true, -1), true, "the missile's own picture")
+    flash.dispose()
   }
 })
 

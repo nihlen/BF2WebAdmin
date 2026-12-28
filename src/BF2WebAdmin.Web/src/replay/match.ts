@@ -458,13 +458,15 @@ export function rideEnd(l: Launch) {
 const OFF_SEAT = 6
 /** This long after a launch a gunner's recorded camera is settled: on the missile, or a bot's back in the launcher */
 export const LAUNCH_TICKS = 8
+/** And in the first of them a bot's swings out as far as a player's, on its way back to the launcher */
+const SWING_TICKS = 3
 
-/** Not in the ticks of the launch: a bot's camera swings out farther than that too, on its way back to the launcher */
+/** A flight can be over before the camera is settled: one that hits at 20 m takes 5 ticks */
 function lastRidden(replay: Replay, { owner, ticks }: ProjectileTrack) {
   const [first, last] = [ticks[0], ticks[ticks.length - 1]]
   for (const aim of replay.aims) {
     if (aim.player !== owner) continue
-    for (let i = indexAt(aim.ticks, last); i >= 0 && aim.ticks[i] >= first + LAUNCH_TICKS; i--) {
+    for (let i = indexAt(aim.ticks, last); i >= 0 && aim.ticks[i] >= first + SWING_TICKS; i--) {
       if (aim.relative[i] === 1 && aim.flags[i] & 1 && Math.hypot(aim.camPos[i * 3], aim.camPos[i * 3 + 1], aim.camPos[i * 3 + 2]) > OFF_SEAT) return aim.ticks[i]
     }
   }

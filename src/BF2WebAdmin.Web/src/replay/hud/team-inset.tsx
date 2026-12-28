@@ -58,7 +58,7 @@ export function useTeamInset({ root, controls, minimap }: Record<'root' | 'contr
     scene.setInsetBox(box)
   }, [scene, box])
   useEffect(() => () => scene.setInsetBox(null), [scene])
-  return { box, room, setDragged, clear: clearOf(box, room, map.width) }
+  return { box, room, controls: below, setDragged, clear: clearOf(box, room, map.width) }
 }
 
 /** How far the panels at the edges move so that they are not over the second picture, in pixels */

@@ -191,11 +191,12 @@ belongs there, and takes its size from the renderer's viewport, not from the can
 A gunner can leave their missile while it flies, but never get back on it: in the launcher again they see the launcher's
 picture. `Launch.left` is the last tick their recorded camera was on it; the player's view shows the missile up to there,
 and Auto too unless it hits. A bot's camera stays in the launcher on the server (`left` is -1), so its missile's picture is
-worked out from the flight. In the first 8 ticks it swings around before it is back there, up to 7 m from an AH-1Z: they
-do not count as a ride.
+worked out from the flight. In the first 3 ticks it swings out before it is back there, up to 10 m from an AH-1Z: they do
+not count as a ride.
 
-A TV missile's explosion whitens the picture (`src/replay/flash.ts`): fully for the gunner who
-steers it, less with the distance for a camera near it.
+A TV missile's explosion whitens the picture (`src/replay/flash.ts`): fully for the gunner if their own view was on the
+missile until then, less with the distance for a camera near it. A gunner who left it before sees no white,
+unless it was in the last 5 ticks before it hit a helicopter: many right-click as they hit.
 
 ### The TV crosshair
 
@@ -266,7 +267,7 @@ rounds there is no score.
 and marks are gone too. `Esc` brings everything back.
 
 While it plays the controls go when the mouse rests, and the crew and player panels and the minimap with them; the View panel has a
-switch for each.
+switch for each. The bars of the game's HUD, over the controls until then, go down to the edge of the picture.
 
 In a background tab a replay stands still and goes on when the tab is back in front, a live one at the live point; in a window
 without the focus it plays on. With "Pause in a background tab" in the View panel switched off it is then as far on as if it

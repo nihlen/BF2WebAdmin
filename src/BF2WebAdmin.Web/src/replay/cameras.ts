@@ -706,3 +706,13 @@ export function applyFrame(camera: PerspectiveCamera, frame: Frame) {
     camera.updateProjectionMatrix()
   }
 }
+
+/** A gunner who leaves their missile this many ticks before it hits a helicopter leaves it with the hit */
+const LEFT_WITH_HIT = 5
+
+/** Whether a TV missile's gunner had its picture until it exploded: many leave it before, for their helicopter's own views */
+export function rodeToTheEnd(launch: Launch, c: RigContext) {
+  if (hitTarget(launch) && launch.left >= launch.end - LEFT_WITH_HIT) return true
+  const frame = makeFrame()
+  return !!new Rigs().pov(launch.owner, { ...c, tick: launch.end, jumped: true }, frame) && !!launch.track && frame.riding === launch.track
+}

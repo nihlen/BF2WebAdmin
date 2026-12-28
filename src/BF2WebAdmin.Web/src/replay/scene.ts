@@ -23,7 +23,7 @@ import { SpectatorControls } from '@/viewer/spectator'
 import { disposeTree } from '@/viewer/world'
 import { MissileAnalysis } from './analysis'
 import { type Arena, loadArena } from './arena'
-import { applyFrame, type CameraMode, type Frame, LOOK_SMOOTHING, makeFrame, missilePose, OrbitInput, type RigContext, Rigs } from './cameras'
+import { applyFrame, type CameraMode, type Frame, LOOK_SMOOTHING, makeFrame, missilePose, OrbitInput, type RigContext, Rigs, rodeToTheEnd } from './cameras'
 import { type BuiltObject, builtObjects } from './built'
 import { BuiltModels } from './built-models'
 import { type ClockEvent, PlaybackClock } from './clock'
@@ -271,7 +271,7 @@ export class ReplayScene {
     this.effects?.setTracks(replay, (track, tick) => this.world.rotor(track, tick).running)
     if (this.flash) {
       this.flash.dispose()
-      this.flash = new Flash(match.launches)
+      this.flash = new Flash(match.launches, this.rodeToTheEnd)
       this.scene.add(this.flash.mesh)
     }
     if (this.launch) {
@@ -354,7 +354,7 @@ export class ReplayScene {
     this.effects = new Effects(this.scene, this.models)
     this.effects.setTerrain((x, z) => this.heightAt(x, z), this.arena.seaLevel)
     this.effects.setTracks(this.replay, (track, tick) => this.world.rotor(track, tick).running)
-    this.flash = new Flash(this.match.launches)
+    this.flash = new Flash(this.match.launches, this.rodeToTheEnd)
     this.scene.add(this.flash.mesh)
     if (!this.scene.environment) this.addEnvironment()
     if (this.launch) this.selectLaunch(this.launch.index)
@@ -801,7 +801,7 @@ export class ReplayScene {
       this.effects.setHidden(frame.riding)
       if (effects) this.effects.update(tick, camera)
     }
-    if (effects) this.flash?.update(tick, camera.position, player < 0 ? -1 : (frame.riding?.owner ?? player))
+    if (effects) this.flash?.update(tick, camera.position, frame.tv, player)
     else if (this.flash) this.flash.mesh.visible = false
     // Paused, the water and the trees stand still too
     this.arena?.update(camera, this.clock.playing ? dtMs / 1000 : 0, tick)
@@ -812,6 +812,8 @@ export class ReplayScene {
       if (p?.seated && p.life > 0) this.launchPath.render(this.world, p.root, tick, this.settings.launchPathLength, frame.inside?.root === p.root, this.renderer, camera)
     }
   }
+
+  private readonly rodeToTheEnd = (launch: Launch) => rodeToTheEnd(launch, this.context(0, true))
 
   /** A slow machine gets fewer pixels before it gets fewer frames */
   private adaptResolution(elapsed: number) {

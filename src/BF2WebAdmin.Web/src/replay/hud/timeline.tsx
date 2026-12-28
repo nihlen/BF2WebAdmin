@@ -201,10 +201,9 @@ export function Timeline() {
           dragging.current = true
           resume.current = scene.clock.playing
           const p = at(e.clientX)
-          const marker = shown.filter((m) => m.kind !== 'damage' && m.t <= known && Math.abs(m.t - p.tick) < (span / p.width) * 4)[0]
           scene.clock.pause()
-          // A click on a mark goes to a moment before it
-          scene.clock.seek(marker && e.pointerType === 'mouse' ? marker.t - (marker.kind === 'kill' ? 3 : 1) * TICK_RATE : p.tick)
+          // Where the pointer is, on a mark too: N and P go to the moments before the kills
+          scene.clock.seek(p.tick)
           setHover(p)
         }}
         onPointerMove={(e) => {
